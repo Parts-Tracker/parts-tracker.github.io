@@ -84,13 +84,20 @@
     document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
     A.handleCode('FFB059K6158X', 'barcode');
     check('known part scan buzzes once', buzz[0] === '90', buzz);
+    check('motion: the first scan glows its line and lights up Review', $('basketList').firstChild.classList.contains('fresh') && $('scanNext').classList.contains('arrive'), [$('basketList').firstChild.className, $('scanNext').className]);
+    check('motion: the camera stops breathing on the first read', !$('viewport').classList.contains('awake'));
     A.handleCode('P059K6158X', 'barcode');
+    check('motion: a repeat scan rolls the number up and pops the Review count', !!$('basketList').firstChild.querySelector('.qty-roll.up') && !!$('scanNext').querySelector('.count-pop.pop') && $('scanNext').textContent === 'Review (2)', [$('basketList').firstChild.innerHTML, $('scanNext').innerHTML]);
+    check('motion: the part code flies from the guide box to the list', !!document.querySelector('.fly-chip') && document.querySelector('.fly-chip').textContent === 'P059K6158X');
     A.handleCode('053K 91890', 'barcode');
     check('known parts added by name, repeats counted', A.state.basket.length === 2 && A.state.basket[1].qty === 2 && A.state.basket[1].name === 'Tray 1/2 Feed Roll', A.state.basket);
     check('the newest scan is at the top of the list', A.state.basket[0].name === 'Filter' && /^Filter/.test($('basketList').firstChild.textContent), $('basketList').textContent);
     A.handleCode('P059K6158X', 'barcode');
     check('scanning a part again moves it to the top', A.state.basket[0].name === 'Tray 1/2 Feed Roll' && A.state.basket[0].qty === 3 && /^Tray 1\/2 Feed Roll/.test($('basketList').firstChild.textContent), $('basketList').textContent);
     $('basketList').firstChild.querySelector('[aria-label="One less"]').click();
+    check('motion: − rolls the number down without the new-line glow', !!$('basketList').firstChild.querySelector('.qty-roll.down') && !$('basketList').firstChild.classList.contains('fresh'), $('basketList').firstChild.outerHTML);
+    check('motion: the quantity text is still just the number', $('basketList').firstChild.querySelector('.qty').textContent === '2');
+    check('motion: the flying code is removed after it lands', await waitFor(() => !document.querySelector('.fly-chip'), 2000));
     A.handleCode('FFB053V91890', 'barcode');
     const nearPick = await waitFor(() => $('sheetTitle').textContent === 'Not in the parts list') && $('sheetBody').querySelector('.near-parts .pick');
     check('a code one character off a known part offers it', nearPick && /Did you mean/.test($('sheetBody').textContent) && /Filter/.test(nearPick.textContent) && /P053K9189X/.test(nearPick.textContent), $('sheetBody').textContent);
@@ -114,9 +121,11 @@
     $('reviewSend').click();
     check('done screen shows at once while the server is slow', await waitFor(() => visible('view-done') && $('doneTitle').textContent === 'Booked in', 300) && Date.now() - sentAt < 500, Date.now() - sentAt);
     check('done screen says it is sending', $('doneStatus').textContent === 'Sending…', $('doneStatus').textContent);
+    check('motion: the green line under the top bar shows it sending', document.querySelector('.topbar').dataset.signal === 'sending', document.querySelector('.topbar').dataset.signal);
     check('site stock updated on the phone before the server replies', (A.state.data.stock.find(s => s.family === 'P059K6158X') || {}).qty === 2, A.state.data.stock);
     check('recent activity marks it waiting to send', /waiting to send/.test($('recentList').textContent));
     check('booking in confirmed as saved', await saved(), $('doneStatus').textContent);
+    check('motion: one sweep along the line when it is sent, then still', await waitFor(() => document.querySelector('.topbar').dataset.signal === 'sent', 500) && await waitFor(() => document.querySelector('.topbar').dataset.signal === 'idle', 2000));
     slowMs = 0;
     check('stock recorded: feed roll 2, filter 1, new part 1',
       stockOf(site.SiteID, 'P059K6158X') === 2 && stockOf(site.SiteID, 'P053K9189X') === 1 && stockOf(site.SiteID, 'P999K1234X') === 1);
@@ -201,6 +210,7 @@
     check('offline send is kept on the phone', await waitFor(() => visible('view-done') && /saved on this phone/i.test($('doneStatus').textContent)), $('doneStatus').textContent);
     check('offline record shown in site stock straight away', (A.state.data.stock.find(s => s.family === 'P004E1900X') || {}).qty === 1);
     check('queue holds one record', A.state.queue.length === 1);
+    check('motion: the line marches orange while a record waits for signal', document.querySelector('.topbar').dataset.signal === 'waiting', document.querySelector('.topbar').dataset.signal);
     const queued = JSON.parse(JSON.stringify(A.state.queue[0]));
     // Background sync (Android): the waiting record is copied where the service worker can send it with the app closed
     await sleep(150);
@@ -263,6 +273,7 @@
     check('order form fixed fields filled in', f('Parts Reason') === 'CAR STOCK' && f('SD CALL No.') === 'Van Kit' && f('ByBox/Collection') === 'Yes' && f('Customer Name') === 'Test Engineer');
     check('order form part line filled in', f('1 Part No.') === 'P059K5813X' && f('1 Qty') === '2' && f('1 Description') === 'Tray 1/2 Feed Roll - Nudger', [f('1 Part No.'), f('1 Qty'), f('1 Description')]);
     check('ordered part is flagged and not ordered again', await waitFor(() => /Ordered/.test($('vanKitList').textContent)) && A.orderLines().length === 0);
+    check('motion: the new Ordered badge stamps in', !!$('vanKitList').querySelector('.ordered-badge.stamp'));
     window.confirm = () => true;
     $('vanKitList').querySelector('.ordered-badge').click();
     check('tapping Ordered marks it as not ordered', A.orderLines().length === 1 && !$('vanKitList').querySelector('.ordered-badge'));
@@ -460,6 +471,7 @@
     check('a kit part up to the kit is not flagged', !flashed() && !$('basketList').querySelector('.is-extra') && !/take back/.test($('basketList').textContent));
     A.handleCode('P053K9189X', 'barcode');
     check('the scan that goes over the kit flashes orange, buzzes and says take back', flashed() && buzz[buzz.length - 1] === '[220,90,220]' && /Extra, take back: Filter/.test($('toast').textContent), [buzz[buzz.length - 1], $('toast').textContent]);
+    check('motion: the extra line slides in with its stripe', $('basketList').firstChild.classList.contains('extra-in'), $('basketList').firstChild.className);
     check('the line is tagged with how many are extra', /1 extra: take back \(kit 1\)/.test($('basketList').firstChild.textContent) && $('basketList').firstChild.classList.contains('is-extra'), $('basketList').textContent);
     await sleep(950);
     A.handleCode('P019E7597X', 'barcode');

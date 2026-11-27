@@ -175,6 +175,34 @@
     clearTimeout(el._enterT);
     el._enterT = setTimeout(() => el.classList.remove('enter-fwd', 'enter-back'), 600);
   }
+  /** A timing from app.css in ms (0 when the phone asks for reduced motion). */
+  function motionMs(name) {
+    if (reducedMotion()) return 0;
+    return parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) || 0;
+  }
+  /** A quantity that rolls up or down when it changes (4.1); the text stays just the number. */
+  function qtyEl(value, dir) {
+    return el('span', { class: 'qty' }, el('span', { class: 'qty-roll' + (dir ? ' ' + dir : '') }, value));
+  }
+
+  // The green line under the top bar shows the outbox (2.3): sending, waiting for signal, and one sweep when sent
+  let signalNow = 'idle', signalTimer = null;
+  function renderSignal() {
+    const bar = document.querySelector('.topbar');
+    if (!bar) return;
+    const next = inFlight.size ? 'sending' : state.queue.length ? 'waiting' : 'idle';
+    if (next === 'idle' && signalNow === 'sending') {   // only after a real send, not after discarding
+      signalNow = 'sent';
+      bar.dataset.signal = 'sent';
+      clearTimeout(signalTimer);
+      signalTimer = setTimeout(() => { if (signalNow === 'sent') { signalNow = 'idle'; bar.dataset.signal = 'idle'; } }, 900);
+      return;
+    }
+    if (next === 'idle' && signalNow === 'sent') return;   // let the sweep finish
+    signalNow = next;
+    bar.dataset.signal = next;
+  }
+
   // How deep each screen is: a bigger number slides in from the right, a smaller one from the left
   const VIEW_DEPTH = { 'view-home': 0, 'view-van': 0, 'view-admin': 0, 'view-stock': 1, 'view-scan': 1, 'view-review': 2, 'view-done': 3 };
   function viewDirection(from, to) {
@@ -198,6 +226,7 @@
   }
 
   function renderBanner() {
+    renderSignal();
     const b = $('banner');
     b.textContent = '';
     const failed = state.queue.filter(q => q.error);
@@ -516,6 +545,7 @@
     $('view-scan').className = 'view tone-' + TONES[mode];
     $('scanHint').textContent = words.hint;
     $('basketTitle').textContent = mode === 'COUNT' ? 'Counted' : 'Scanned';
+    state.reviewN = null;
     renderBasket();
   }
 
@@ -537,15 +567,18 @@
     info.cameras.forEach(c => sel.append(el('option', { value: c.id, selected: c.id === info.deviceId }, c.label)));
     sel.classList.toggle('hidden', info.cameras.length < 2);
     $('vpStatus').textContent = 'Point at a barcode';
+    $('viewport').classList.toggle('awake', !state.basket.length);   // breathes until the first read (4.3)
   }
 
   /** A code from a barcode, photo, text reading or search. Known parts are added; unknown ones need a name. */
   function handleCode(raw, source) {
     const n = C.normalise(raw);
     if (!n.family) { resumeScan(); return; }
+    $('viewport').classList.remove('awake');
     const part = state.parts.get(n.family);
     if (part) {
       addToBasket(n, part.name, false);
+      if (source === 'barcode') flyToBasket(n.family);
       const x = extraInfo(n.family);
       if (x && x.over) { feedback('extra'); flashExtra(); }
       else feedback('good');
@@ -587,6 +620,7 @@
   function addToBasket(n, name, isNew) {
     const existing = state.basket.find(b => b.family === n.family);
     if (existing) existing.qty++;
+    state.fresh = { family: n.family, roll: existing ? 'up' : '' };
     state.basket = [existing || { family: n.family, exact: n.exact, name, qty: 1, isNew, odd: !!n.warning }]
       .concat(state.basket.filter(b => b !== existing));
     renderBasket();
@@ -596,6 +630,7 @@
     if (!b) return;
     b.qty += delta;
     if (b.qty <= 0) state.basket = state.basket.filter(x => x !== b);
+    state.fresh = { family, roll: delta > 0 ? 'up' : 'down', still: true };   // a +/− tap rolls the number, no glow
     renderBasket();
   }
   /**
@@ -640,26 +675,63 @@
     if (x === undefined) x = extraInfo(family);
     return x && x.text ? el('div', { class: 'extra-note' + (x.extra ? ' take' : '') }, x.text) : null;
   }
+  /** Extra part: an orange glow closes in from the camera view's edges and the guide turns orange (4.5). */
   function flashExtra() {
     const v = $('view-scan');
     v.classList.remove('flash-extra'); void v.offsetWidth; v.classList.add('flash-extra');
     setTimeout(() => v.classList.remove('flash-extra'), 900);
   }
+  /** The part code lifts out of the guide box and drops into the list (4.2). */
+  function flyToBasket(code) {
+    const ms = motionMs('--t-fly');
+    const guide = $('guide'), list = $('basketList');
+    if (!ms || !guide || !list || !guide.animate) return;
+    const g = guide.getBoundingClientRect(), l = list.getBoundingClientRect();
+    if (!g.width) return;
+    const x = g.left + g.width / 2, y = g.top + g.height / 2;
+    const dy = Math.max(40, Math.min(l.top + 22 - y, window.innerHeight - y - 20));
+    const chip = el('div', { class: 'fly-chip tone-' + (TONES[state.mode] || 'green'), 'aria-hidden': 'true' }, code);
+    chip.style.left = x + 'px'; chip.style.top = y + 'px';
+    document.body.append(chip);
+    const at = (ty, sc) => 'translate(-50%, -50%) translateY(' + ty + 'px) scale(' + sc + ')';
+    const a = chip.animate([
+      { opacity: 0, transform: at(0, 0.8) },
+      { opacity: 1, transform: at(-6, 1), offset: 0.15 },
+      { opacity: 1, transform: at(dy * 0.9, 0.75), offset: 0.85 },
+      { opacity: 0, transform: at(dy, 0.7) }
+    ], { duration: ms, easing: 'cubic-bezier(0.6, 0, 0.3, 1)', delay: 80 });
+    const done = () => chip.remove();
+    a.onfinish = done; a.oncancel = done;
+    setTimeout(done, ms + 400);
+  }
 
   function renderBasket() {
     const list = $('basketList'); list.textContent = '';
-    state.basket.forEach(b => list.append(el('li', { class: (extraInfo(b.family) || {}).extra ? 'is-extra' : '' },
-      el('div', { class: 'item-main' },
-        el('div', { class: 'item-name' }, b.name, b.isNew ? el('span', { class: 'tag' }, 'new part') : null),
-        el('div', { class: 'item-sub mono' }, b.family), extraNote(b.family)),
-      el('div', { class: 'stepper' },
-        el('button', { 'aria-label': 'One less', onclick: () => changeQty(b.family, -1) }, '−'),
-        el('span', { class: 'qty' }, b.qty),
-        el('button', { 'aria-label': 'One more', onclick: () => changeQty(b.family, 1) }, '+')))));
+    const fresh = state.fresh || {}; state.fresh = null;
+    state.basket.forEach(b => {
+      const extra = (extraInfo(b.family) || {}).extra;
+      const isFresh = b.family === fresh.family;
+      const cls = [extra ? 'is-extra' : '', isFresh && !fresh.still ? (extra ? 'extra-in' : 'fresh') : ''].filter(Boolean).join(' ');
+      list.append(el('li', { class: cls },
+        el('div', { class: 'item-main' },
+          el('div', { class: 'item-name' }, b.name, b.isNew ? el('span', { class: 'tag' }, 'new part') : null),
+          el('div', { class: 'item-sub mono' }, b.family), extraNote(b.family)),
+        el('div', { class: 'stepper' },
+          el('button', { 'aria-label': 'One less', onclick: () => changeQty(b.family, -1) }, '−'),
+          qtyEl(b.qty, isFresh ? fresh.roll : ''),
+          el('button', { 'aria-label': 'One more', onclick: () => changeQty(b.family, 1) }, '+'))));
+    });
     $('basketEmpty').hidden = state.basket.length > 0;
     const n = state.basket.reduce((s, b) => s + b.qty, 0);
-    $('scanNext').disabled = !state.basket.length && state.mode !== 'COUNT';
-    $('scanNext').textContent = n ? 'Review (' + n + ')' : 'Review';
+    const next = $('scanNext');
+    next.disabled = !state.basket.length && state.mode !== 'COUNT';
+    // Review lights up when the first part goes in, and its count pops as more arrive (2.5)
+    const was = state.reviewN;
+    next.textContent = '';
+    next.append(n ? 'Review (' : 'Review');
+    if (n) next.append(el('span', { class: 'count-pop' + (was != null && n !== was ? ' pop' : '') }, n), ')');
+    if (was === 0 && n > 0 && !next.disabled) { next.classList.remove('arrive'); void next.offsetWidth; next.classList.add('arrive'); }
+    state.reviewN = n;
   }
 
   async function onPhoto(file) {
@@ -1035,10 +1107,12 @@
   async function sendBatch(batch) {
     if (inFlight.has(batch.batchId)) return { ok: false, busy: true };
     inFlight.add(batch.batchId);
+    renderSignal();
     try {
       return await sendBatchNow(batch);
     } finally {
       inFlight.delete(batch.batchId);
+      renderSignal();
     }
   }
   async function sendBatchNow(batch) {
@@ -1166,6 +1240,12 @@
     const waiting = short.filter(k => k.ordered).length;
     const status = $('vanKitStatus');
     const list = $('vanKitList'); list.textContent = '';
+    const stamp = state.justOrdered || []; state.justOrdered = null;
+    let stampN = 0;
+    const stampAttrs = family => {
+      if (!stamp.includes(family)) return {};
+      return { class: 'ordered-badge stamp', style: 'animation-delay:' + (stampN++ * 120) + 'ms' };
+    };
     if (!kit.length) {
       status.textContent = 'No van kit set up yet. Add parts with Min and Max to the VanKit tab in the Sheet.';
       status.className = 'kit-status muted';
@@ -1181,9 +1261,9 @@
           el('div', { class: 'item-sub' }, k.family + ' · have ' + k.have + ' · min ' + k.min + ' · max ' + k.max)),
         k.ordered
           // Tapping the badge undoes it, for when the form was opened but the order was not submitted
-          ? el('button', { class: 'ordered-badge', 'aria-label': 'Ordered. Tap to mark as not ordered', onclick: () => {
+          ? el('button', Object.assign({ class: 'ordered-badge', 'aria-label': 'Ordered. Tap to mark as not ordered' }, stampAttrs(k.family), { onclick: () => {
               if (confirm('Mark ' + (partName(k.family) || k.family) + ' as not ordered?')) { clearOrdered([k.family]); renderVan(); }
-            } }, '✓ Ordered')
+            } }), '✓ Ordered')
           : el('div', { class: 'order-qty' }, 'Order ' + k.order))));
     }
     $('vanKitActions').hidden = !short.length;
@@ -1241,14 +1321,16 @@
     if (!lines.length) { toast(vanShortfall().length ? 'Everything short is already ordered.' : 'Nothing needs ordering.'); return; }
     const list = el('ul', { class: 'list' });
     const note = el('p', { class: 'muted' });
+    let roll = null;
     const render = () => {
       list.textContent = '';
+      const r = roll || {}; roll = null;
       lines.forEach((l, i) => list.append(el('li', {},
         el('div', { class: 'item-main' }, el('div', { class: 'item-name' }, partName(l.family) || 'Unknown part'), el('div', { class: 'item-sub mono' }, l.family)),
         el('div', { class: 'stepper' },
-          el('button', { 'aria-label': 'One less', onclick: () => { if (l.qty > 1) l.qty--; else lines.splice(i, 1); render(); } }, '−'),
-          el('span', { class: 'qty' }, l.qty),
-          el('button', { 'aria-label': 'One more', onclick: () => { l.qty++; render(); } }, '+')))));
+          el('button', { 'aria-label': 'One less', onclick: () => { if (l.qty > 1) { l.qty--; roll = { family: l.family, dir: 'down' }; } else lines.splice(i, 1); render(); } }, '−'),
+          qtyEl(l.qty, r.family === l.family ? r.dir : ''),
+          el('button', { 'aria-label': 'One more', onclick: () => { l.qty++; roll = { family: l.family, dir: 'up' }; render(); } }, '+')))));
       note.textContent = lines.length > FORM_MAX_PARTS
         ? 'The order form takes ' + FORM_MAX_PARTS + ' parts. The first ' + FORM_MAX_PARTS + ' go on this order; order the rest afterwards.'
         : lines.length + (lines.length === 1 ? ' part' : ' parts') + ' will be filled in on the order form.';
@@ -1259,6 +1341,7 @@
       if (!CFG.orderFormUrl) { toast('The order form link is missing from config.js.'); return; }
       window.open(smartsheetUrl(sent), '_blank');
       markOrdered(sent.map(l => l.family));
+      state.justOrdered = sent.map(l => l.family);   // these badges stamp in, one after another (4.4)
       closeSheet();
       renderVan();
       toast('Order form opened. Check it and press Submit in Smartsheet.');

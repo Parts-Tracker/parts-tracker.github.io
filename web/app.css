@@ -240,8 +240,7 @@ input[type=range], input[type=checkbox] { accent-color: var(--accent); }
 .extra-note.take { color: var(--warn); font-weight: 700; }
 .extra-summary { margin: 0 0 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid #EA5504; color: var(--warn); font-weight: 700; font-size: 0.92rem; }
 .list li.is-extra { box-shadow: inset 4px 0 0 #EA5504; padding-left: 12px; }
-#view-scan.flash-extra::after { content: ''; position: fixed; inset: 0; background: #EA5504; pointer-events: none; z-index: 50; animation: flash-extra 0.9s ease-out forwards; }
-@keyframes flash-extra { 0% { opacity: 0.55; } 30% { opacity: 0.35; } 100% { opacity: 0; } }
+/* An extra part: see 4.5 under Motion at the end (orange from the camera view's edges, orange guide) */
 .extras-btn { color: var(--tone-ink); border-color: var(--tone-solid); background: var(--tone-bg); font-weight: 700; }
 button.stat { display: block; width: 100%; min-height: 0; text-align: left; border: 0; cursor: pointer; }
 button.stat .stat-label { color: var(--tone-ink, var(--text)); font-weight: 600; }
@@ -407,11 +406,37 @@ body.falling, body.falling * { pointer-events: none; }
   --t-sheet-out: 200ms;
   --t-theme: 320ms;
   --t-spin: 420ms;
+  --t-roll: 260ms;
+  --t-fly: 620ms;
+  --t-glow: 1400ms;
+  --t-stamp: 300ms;
+  --t-edge: 900ms;
+  --t-comet: 1100ms;
+  --t-march: 1600ms;
+  --t-sweep: 700ms;
+  --t-breathe: 2400ms;
+  --t-scanline: 2200ms;
+  --t-send: 1600ms;
+  --t-snap: 300ms;
+  --t-stripe: 520ms;
+  --t-write: 600ms;
+  --t-arrive: 320ms;
+  --t-pop: 260ms;
+  --t-done: 600ms;
 }
 @media (prefers-reduced-motion: reduce) {
-  :root { --t-tap: 1ms; --t-quick: 1ms; --t-move: 1ms; --t-glide: 1ms; --t-sheet: 1ms; --t-sheet-out: 1ms; --t-theme: 1ms; --t-spin: 1ms; }
+  :root { --t-tap: 1ms; --t-quick: 1ms; --t-move: 1ms; --t-glide: 1ms; --t-sheet: 1ms; --t-sheet-out: 1ms; --t-theme: 1ms; --t-spin: 1ms;
+    --t-roll: 1ms; --t-fly: 1ms; --t-glow: 1ms; --t-stamp: 1ms; --t-edge: 1ms; --t-comet: 1ms; --t-march: 1ms; --t-sweep: 1ms; --t-breathe: 1ms; --t-scanline: 1ms; --t-send: 1ms;
+    --t-snap: 1ms; --t-stripe: 1ms; --t-write: 1ms; --t-arrive: 1ms; --t-pop: 1ms; --t-done: 1ms; }
+  /* Loops are stopped outright, not just shortened */
+  .topbar::after, #viewport.awake .guide, #viewport.awake .scanline { animation: none !important; }
+  #viewport.awake .scanline { opacity: 0; }
 }
-html.no-motion { --t-tap: 1ms; --t-quick: 1ms; --t-move: 1ms; --t-glide: 1ms; --t-sheet: 1ms; --t-sheet-out: 1ms; --t-theme: 1ms; --t-spin: 1ms; }
+html.no-motion { --t-tap: 1ms; --t-quick: 1ms; --t-move: 1ms; --t-glide: 1ms; --t-sheet: 1ms; --t-sheet-out: 1ms; --t-theme: 1ms; --t-spin: 1ms;
+  --t-roll: 1ms; --t-fly: 1ms; --t-glow: 1ms; --t-stamp: 1ms; --t-edge: 1ms; --t-comet: 1ms; --t-march: 1ms; --t-sweep: 1ms; --t-breathe: 1ms; --t-scanline: 1ms; --t-send: 1ms;
+    --t-snap: 1ms; --t-stripe: 1ms; --t-write: 1ms; --t-arrive: 1ms; --t-pop: 1ms; --t-done: 1ms; }
+html.no-motion .topbar::after, html.no-motion #viewport.awake .guide, html.no-motion #viewport.awake .scanline { animation: none !important; }
+html.no-motion #viewport.awake .scanline { opacity: 0; }
 
 /* 1.1 Tiles: quick press, softer release; lift under a mouse only */
 .motion-ready .action { transition: transform var(--t-quick) var(--ease-out), box-shadow var(--t-quick) var(--ease-out); }
@@ -456,3 +481,93 @@ html.theme-fade, html.theme-fade body, html.theme-fade body *:not(svg):not(svg *
 @keyframes pt-fade-in { from { opacity: 0; } }
 @keyframes pt-fade-out { to { opacity: 0; } }
 @keyframes pt-rise { from { opacity: 0; transform: translateY(8px); } }
+
+/* ---- Motion, batch 2: scanning, steppers, van kit, sending ---- */
+
+/* 4.1 Quantities roll up or down when they change */
+.stepper .qty { display: inline-block; overflow: hidden; vertical-align: middle; font-variant-numeric: tabular-nums; }
+.qty-roll { display: inline-block; }
+.qty-roll.up { animation: pt-roll-up var(--t-roll) var(--ease-out); }
+.qty-roll.down { animation: pt-roll-down var(--t-roll) var(--ease-out); }
+@keyframes pt-roll-up { from { transform: translateY(80%); opacity: 0; } }
+@keyframes pt-roll-down { from { transform: translateY(-80%); opacity: 0; } }
+.motion-ready .stepper button { transition: transform var(--t-tap), background-color var(--t-quick); }
+.stepper button:active { transform: scale(0.9); background: var(--accent-soft); }
+
+/* 4.2 A read: the guide tightens and goes light green, the code drops into the list, the new line glows */
+.guide.hit { animation: pt-guide-snap var(--t-snap) var(--ease-out); }
+@keyframes pt-guide-snap { 30% { transform: scale(0.95); } }
+.fly-chip { position: fixed; z-index: 30; pointer-events: none; opacity: 0; transform: translate(-50%, -50%);
+  font-family: var(--font-mono); font-size: 0.85rem; font-weight: 700; padding: 5px 10px; border-radius: 999px; white-space: nowrap;
+  background: var(--tone-bg, var(--accent-soft)); color: var(--tone-ink, var(--accent-strong)); box-shadow: inset 0 0 0 2px var(--tone-solid, var(--accent)), 0 4px 12px rgba(0, 0, 0, 0.2); }
+.list li.fresh { animation: pt-fresh var(--t-glow) var(--ease-out); }
+@keyframes pt-fresh { 0% { background: var(--tone-bg, var(--accent-soft)); transform: translateY(-8px); opacity: 0; } 15% { transform: none; opacity: 1; } 40% { background: var(--tone-bg, var(--accent-soft)); } 100% { background: transparent; } }
+
+/* 4.3 While the camera waits for its first read, the guide breathes and a light line sweeps through it */
+.scanline { position: absolute; left: 6%; right: 6%; top: 10%; height: 2px; border-radius: 2px; opacity: 0; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--guide-hit), transparent); }
+#viewport.awake .scanline { opacity: 0.85; animation: pt-scanline var(--t-scanline) ease-in-out infinite alternate; }
+#viewport.awake .guide { animation: pt-breathe var(--t-breathe) ease-in-out infinite; }
+@keyframes pt-scanline { from { top: 10%; } to { top: 88%; } }
+@keyframes pt-breathe {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0), 0 0 0 4000px rgba(0, 0, 0, 0.35); }
+  50% { box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.3), 0 0 0 4000px rgba(0, 0, 0, 0.35); }
+}
+
+/* 4.4 Ordered badges stamp in one after another; the kit status colour eases */
+.ordered-badge.stamp { animation: pt-stamp var(--t-stamp) var(--ease-spring) backwards; }
+@keyframes pt-stamp { 0% { transform: scale(1.35) rotate(-6deg); opacity: 0; } 60% { opacity: 1; } }
+.motion-ready .ordered-badge { transition: transform var(--t-tap); }
+.ordered-badge:active { transform: scale(0.94); }
+.motion-ready .kit-status { transition: color var(--t-move); }
+
+/* 4.5 Extra part: orange closes in from the camera view's edges twice, the guide turns orange (it stays orange for
+   the 0.9s even with reduced motion), and the line slides in with its stripe while "take back" writes in */
+.viewport::after { content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; z-index: 2; }
+#view-scan.flash-extra .viewport::after { animation: pt-edge var(--t-edge) ease-out; }
+#view-scan.flash-extra .guide { border-color: #EA5504; }
+@keyframes pt-edge {
+  0%, 100% { box-shadow: inset 0 0 0 0 rgba(234, 85, 4, 0); }
+  20% { box-shadow: inset 0 0 34px 8px rgba(234, 85, 4, 0.9); }
+  45% { box-shadow: inset 0 0 10px 2px rgba(234, 85, 4, 0.3); }
+  65% { box-shadow: inset 0 0 34px 8px rgba(234, 85, 4, 0.85); }
+}
+.list li.is-extra.extra-in { animation: pt-stripe var(--t-stripe) var(--ease-out); }
+.list li.extra-in .extra-note.take { animation: pt-write var(--t-write) var(--ease-out) 250ms backwards; }
+@keyframes pt-stripe { from { box-shadow: inset 0 0 0 #EA5504; padding-left: 0; background: var(--tone-orange-bg, #FDEEE6); } }
+@keyframes pt-write { from { clip-path: inset(0 100% 0 0); } }
+
+/* 2.5 Review lights up when the first part goes in, and its count pops */
+.motion-ready #scanNext { transition: opacity var(--t-quick), transform var(--t-tap); }
+#scanNext.arrive { animation: pt-arrive var(--t-arrive) var(--ease-spring); }
+@keyframes pt-arrive { from { transform: scale(0.92); } }
+.count-pop { display: inline-block; font-variant-numeric: tabular-nums; }
+.count-pop.pop { animation: pt-pop-in var(--t-pop) var(--ease-spring); }
+@keyframes pt-pop-in { from { transform: scale(0.6); opacity: 0.3; } }
+
+/* 1.5 The done screen says how the send is going: a bar fills under Sending…, completes on Saved, stops orange
+   when there is no signal */
+#doneStatus { position: relative; display: block; width: fit-content; max-width: 100%; margin: 10px auto; padding: 6px 14px 8px; border-radius: 14px; background: var(--bg); overflow: hidden; }
+#doneStatus:empty { display: none; }
+#doneStatus::after { content: ''; position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: var(--accent); border-radius: 2px; }
+#doneStatus:not(.ok):not(.wait):not(.bad)::after { animation: pt-send var(--t-send) var(--ease-out) forwards; }
+#doneStatus.ok::after { animation: pt-send-done var(--t-done) var(--ease-out) forwards; }
+#doneStatus.wait { box-shadow: inset 0 0 0 1px var(--warn); }
+#doneStatus.wait::after { width: 62%; background: var(--warn); }
+#doneStatus.bad { box-shadow: inset 0 0 0 1px var(--bad); }
+#doneStatus.ok, #doneStatus.wait, #doneStatus.bad { animation: pt-rise var(--t-move) var(--ease-out); }
+@keyframes pt-send { to { width: 85%; } }
+@keyframes pt-send-done { from { width: 85%; } 60% { width: 100%; opacity: 1; } to { width: 100%; opacity: 0; } }
+
+/* 2.3 The green line under the top bar carries the outbox: a light runs along it while sending, orange dashes march
+   while records wait for signal, one bright sweep when they arrive */
+.topbar::after { content: ''; position: absolute; left: 0; right: 0; bottom: -3px; height: 3px; pointer-events: none; opacity: 0; }
+.topbar[data-signal="sending"]::after { opacity: 1; right: auto; width: 35%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.95), transparent); animation: pt-comet var(--t-comet) ease-in-out infinite; }
+.topbar[data-signal="waiting"]::after { opacity: 1;
+  background: repeating-linear-gradient(90deg, #EA5504 0 10px, transparent 10px 16px); background-size: 16px 3px; animation: pt-march var(--t-march) linear infinite; }
+.topbar[data-signal="sent"]::after { opacity: 1;
+  background: linear-gradient(90deg, transparent, var(--guide-hit) 70%, #fff); animation: pt-sweep var(--t-sweep) var(--ease-out) forwards; }
+@keyframes pt-comet { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@keyframes pt-march { to { background-position: -16px 0; } }
+@keyframes pt-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); opacity: 0.6; } }
