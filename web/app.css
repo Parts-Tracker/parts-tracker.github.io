@@ -398,20 +398,17 @@ body.falling, body.falling * { pointer-events: none; }
 :root {
   --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
   --ease-spring: cubic-bezier(0.3, 1.45, 0.5, 1);
-  --ease-sheet: cubic-bezier(0.2, 1.12, 0.35, 1);
   --t-tap: 90ms;
   --t-quick: 180ms;
   --t-move: 260ms;
   --t-glide: 300ms;
-  --t-sheet: 360ms;
-  --t-sheet-out: 200ms;
   --t-theme: 320ms;
   --t-spin: 420ms;
 }
 @media (prefers-reduced-motion: reduce) {
-  :root { --t-tap: 1ms; --t-quick: 1ms; --t-move: 1ms; --t-glide: 1ms; --t-sheet: 1ms; --t-sheet-out: 1ms; --t-theme: 1ms; --t-spin: 1ms; }
+  :root { --t-tap: 1ms; --t-quick: 1ms; --t-move: 1ms; --t-glide: 1ms; --t-theme: 1ms; --t-spin: 1ms; }
 }
-html.no-motion { --t-tap: 1ms; --t-quick: 1ms; --t-move: 1ms; --t-glide: 1ms; --t-sheet: 1ms; --t-sheet-out: 1ms; --t-theme: 1ms; --t-spin: 1ms; }
+html.no-motion { --t-tap: 1ms; --t-quick: 1ms; --t-move: 1ms; --t-glide: 1ms; --t-theme: 1ms; --t-spin: 1ms; }
 
 /* 1.1 Tiles: quick press, softer release; lift under a mouse only */
 .motion-ready .action { transition: transform var(--t-quick) var(--ease-out), box-shadow var(--t-quick) var(--ease-out); }
@@ -440,19 +437,3 @@ html.theme-fade, html.theme-fade body, html.theme-fade body *:not(svg):not(svg *
 .view.enter-back > :not(.footer-bar):not(.fall-box), .admin-panel.enter-back:not(.fall-box) { animation: pt-enter-back var(--t-move) var(--ease-out) backwards; }
 @keyframes pt-enter-fwd { from { opacity: 0; transform: translateX(24px); } }
 @keyframes pt-enter-back { from { opacity: 0; transform: translateX(-24px); } }
-
-/* 5.5 Sheets rise with a little give and their rows follow; closing is quicker (a copy slides away) */
-.motion-ready .sheet { animation: pt-sheet-up var(--t-sheet) var(--ease-sheet); }
-.motion-ready .sheet-backdrop { animation: pt-fade-in var(--t-quick) var(--ease-out); }
-.motion-ready #sheetBody > * { animation: pt-rise var(--t-move) var(--ease-out) backwards; }
-.motion-ready #sheetBody > :nth-child(2) { animation-delay: 40ms; }
-.motion-ready #sheetBody > :nth-child(3) { animation-delay: 80ms; }
-.motion-ready #sheetBody > :nth-child(4) { animation-delay: 120ms; }
-.motion-ready #sheetBody > :nth-child(n+5) { animation-delay: 160ms; }
-.sheet.sheet-ghost { z-index: 20; pointer-events: none; animation: pt-sheet-down var(--t-sheet-out) ease-in forwards; }
-.sheet-backdrop.backdrop-ghost { z-index: 19; pointer-events: none; animation: pt-fade-out var(--t-sheet-out) ease-in forwards; }
-@keyframes pt-sheet-up { from { transform: translateY(100%); } }
-@keyframes pt-sheet-down { to { transform: translateY(100%); } }
-@keyframes pt-fade-in { from { opacity: 0; } }
-@keyframes pt-fade-out { to { opacity: 0; } }
-@keyframes pt-rise { from { opacity: 0; transform: translateY(8px); } }

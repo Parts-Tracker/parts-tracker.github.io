@@ -649,7 +649,6 @@
     Object.defineProperty(vv, 'height', { configurable: true, get: () => innerHeight - kbH });
     Object.defineProperty(vv, 'offsetTop', { configurable: true, get: () => 0 });
     vv.dispatchEvent(new Event('resize'));
-    await Promise.all($('sheet').getAnimations().map(a => a.finished));   // let the sheet finish rising before measuring it
     const withKb = $('sheet').getBoundingClientRect();
     check('sheet sits 32px above the keyboard and fits the space left', Math.abs(withKb.bottom - (innerHeight - kbH - 32)) < 2 && withKb.top >= 0, [withKb.top, withKb.bottom, innerHeight, kbH]);
     delete vv.height; delete vv.offsetTop; vv.dispatchEvent(new Event('resize'));
@@ -1049,20 +1048,10 @@
     $('siteBack').click();
     check('back returns to the sites list', !$('admin-sites').hidden && $('admin-site').hidden);
     check('motion: back from a site slides the list in from the left', $('admin-sites').classList.contains('enter-back'), $('admin-sites').className);
-    // Closing a sheet: the real sheet hides at once, a copy with no ids slides away and is removed
-    A.chooseSite(() => {}, 'Motion test');
-    check('motion: sheet open', await waitFor(() => !$('sheet').classList.contains('hidden')));
-    $('sheetBackdrop').click();
-    const ghost = document.querySelector('.sheet-ghost');
-    check('motion: sheet hides at once and a copy without ids slides away', $('sheet').classList.contains('hidden') && ghost && !ghost.querySelector('[id]') && ghost.getAttribute('aria-hidden') === 'true' && document.querySelectorAll('#sheetTitle').length === 1);
-    check('motion: the sliding copy is removed', await waitFor(() => !document.querySelector('.sheet-ghost, .backdrop-ghost'), 1000));
-    // Reduced motion: no slides and no sliding copy
+    // Reduced motion: no slides
     document.documentElement.classList.add('no-motion');
     document.querySelector('[data-admin-tab=find]').click();
-    A.chooseSite(() => {}, 'Motion test');
-    await waitFor(() => !$('sheet').classList.contains('hidden'));
-    $('sheetBackdrop').click();
-    check('motion: reduced motion skips the slide and the sliding copy', !$('admin-find').classList.contains('enter-back') && !document.querySelector('.sheet-ghost'), [$('admin-find').className, document.querySelectorAll('.sheet-ghost').length]);
+    check('motion: reduced motion skips the slide', !$('admin-find').classList.contains('enter-back'), $('admin-find').className);
     document.documentElement.classList.remove('no-motion');
     document.querySelector('[data-admin-tab=sites]').click();
 
