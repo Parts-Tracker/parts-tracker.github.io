@@ -514,9 +514,9 @@ html.theme-fade, html.theme-fade body, html.theme-fade body *:not(svg):not(svg *
 .list li.fresh { animation: pt-fresh var(--t-glow) var(--ease-out); }
 @keyframes pt-fresh { 0% { background: var(--tone-bg, var(--accent-soft)); transform: translateY(-8px); opacity: 0; } 15% { transform: none; opacity: 1; } 40% { background: var(--tone-bg, var(--accent-soft)); } 100% { background: transparent; } }
 
-/* 4.3 While the camera waits for its first read, the guide breathes and a light line sweeps through it */
+/* 4.3 While the camera waits for its first read, the guide breathes and a line in the guide's own colour sweeps through it */
 .scanline { position: absolute; left: 6%; right: 6%; top: 10%; height: 2px; border-radius: 2px; opacity: 0; pointer-events: none;
-  background: linear-gradient(90deg, transparent, var(--guide-hit), transparent); }
+  background: linear-gradient(90deg, transparent, var(--tone-solid, var(--guide-hit)), transparent); }   /* the guide box's colour for this job */
 #viewport.awake .scanline { opacity: 0.85; animation: pt-scanline var(--t-scanline) ease-in-out infinite alternate; }
 #viewport.awake .guide { animation: pt-breathe var(--t-breathe) ease-in-out infinite; }
 @keyframes pt-scanline { from { top: 10%; } to { top: 88%; } }
