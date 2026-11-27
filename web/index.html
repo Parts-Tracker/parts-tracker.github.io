@@ -21,6 +21,13 @@
       <svg class="icon-sun" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></g></svg>
     </button>
     <button class="chip" id="userChip" hidden></button>
+    <!-- Site name bar: slides down under the top bar once the header card has scrolled away -->
+    <div class="site-bar-clip" id="siteBarClip" aria-hidden="true" inert>
+      <div class="site-bar">
+        <div class="site-bar-text"><div class="site-bar-label" id="siteBarLabel">Site</div><div class="site-bar-name" id="siteBarName"></div></div>
+        <button class="small hero-change" id="siteBarChange" hidden>Change site</button>
+      </div>
+    </div>
   </header>
 
   <div class="banner hidden" id="banner"></div>
@@ -229,6 +236,7 @@
     <!-- Done -->
     <section class="view" id="view-done" hidden>
       <div class="card center done-card">
+        <div class="done-road" aria-hidden="true"><span class="done-puff"></span><span class="done-puff p2"></span><span class="done-van"><svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5h11v10h-11z"/><path d="M13.5 9.5h4l3.5 3.5v3.5h-7.5"/><circle cx="6.5" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></svg></span></div>
         <div class="done-icon" id="doneIcon"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
         <h1 id="doneTitle"></h1>
         <p id="doneText"></p>

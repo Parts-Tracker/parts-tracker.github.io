@@ -74,6 +74,14 @@
     const A = window.PTApp;
 
     check('home shows the site', await waitFor(() => visible('view-home') && $('siteName').textContent === 'Sample Print Co'), $('siteName').textContent);
+    check('motion: opened from the QR code, the outline draws round the header once', document.querySelector('#view-home .hero').classList.contains('arriving') && !!document.querySelector('#view-home .hero-draw') && !A.state.arriveQr);
+    check('motion: the drawn outline is removed afterwards', await waitFor(() => !document.querySelector('.hero-draw') && !document.querySelector('.hero.arriving'), 3000));
+    const tall = document.createElement('div'); tall.style.height = '2000px'; $('view-home').append(tall);   // room to scroll the header away
+    window.scrollTo(0, 1200);
+    check('motion: scrolling the header away brings in the site name bar', await waitFor(() => $('siteBarClip').classList.contains('show')) && $('siteBarName').textContent === 'Sample Print Co' && !$('siteBarClip').inert && $('siteBarChange').hidden);
+    window.scrollTo(0, 0);
+    check('motion: scrolling back up hides it', await waitFor(() => !$('siteBarClip').classList.contains('show')) && $('siteBarClip').inert && $('siteBarClip').getAttribute('aria-hidden') === 'true');
+    tall.remove();
     check('parts list downloaded to the phone', A.state.parts.size === 11, A.state.parts.size);
 
     // ---- Customer books in a delivery, including a new part ----
@@ -125,6 +133,7 @@
     check('site stock updated on the phone before the server replies', (A.state.data.stock.find(s => s.family === 'P059K6158X') || {}).qty === 2, A.state.data.stock);
     check('recent activity marks it waiting to send', /waiting to send/.test($('recentList').textContent));
     check('booking in confirmed as saved', await saved(), $('doneStatus').textContent);
+    check('motion: the done tick comes in the job colour', $('view-done').classList.contains('tone-green') && !$('view-done').classList.contains('van-trip'), $('view-done').className);
     check('motion: one sweep along the line when it is sent, then still', await waitFor(() => document.querySelector('.topbar').dataset.signal === 'sent', 500) && await waitFor(() => document.querySelector('.topbar').dataset.signal === 'idle', 2000));
     slowMs = 0;
     check('stock recorded: feed roll 2, filter 1, new part 1',
@@ -334,6 +343,7 @@
     check('no failed-on-fit tick when taking parts', !$('reviewList').querySelector('.fail-tick'));
     $('jobNo').value = 'C5001';
     $('reviewSend').click();
+    check('motion: parts into the van get the van pulling away instead of the tick', await waitFor(() => visible('view-done') && $('view-done').classList.contains('van-trip') && $('view-done').classList.contains('tone-orange')), $('view-done').className);
     check('parts taken to the van', await waitFor(() => visible('view-done') && $('doneTitle').textContent === 'Taken to your van' && /2 parts taken from Sample Print Co into your van/.test($('doneText').textContent)) && await saved(), $('doneText').textContent);
     const toVan = rows('Movements').filter(m => m.Type === 'TO_VAN'), fromSite = rows('Movements').filter(m => m.Type === 'FROM_SITE');
     check('the site gives up only what it had on record', toVan.length === 1 && toVan[0].SiteID === site.SiteID && toVan[0].Family === 'P059K6158X' && toVan[0].Qty === -1 && toVan[0].JobNo === 'C5001' && /To Test Engineer's van/.test(toVan[0].Note), toVan);
@@ -765,6 +775,7 @@
     setLastCount(here, new Date(Date.now() - 100 * 86400000));
     await A.loadSite();
     check('a site last counted 100 days ago asks for a recount', !$('recountCard').hidden && /Recount due/.test($('recountTitle').textContent) && /100 days/.test($('recountWhy').textContent), $('recountWhy').textContent);
+    check('motion: the recount card has had its pulse for this site already, so it does not pulse again', !$('recountCard').classList.contains('nudge') || $('recountCard').dataset.site === A.state.site);
     $('recountGo').click();
     check('Count now starts a stock count', await waitFor(() => visible('view-scan') && A.state.mode === 'COUNT'));
     $('scanCancel').click();
@@ -832,6 +843,7 @@
     check('admin page asks for a PIN', await waitFor(() => $('sheetTitle').textContent === 'Admin sign in' && !$('sheet').classList.contains('hidden')));
     ['9', '9', '9', '9', 'OK'].forEach(key);
     check('dashboard loads with summary figures', await waitFor(() => $('adminStats').children.length === 4 && $('adminStats').textContent.includes('sites')), $('adminSummary').textContent);
+    check('motion: the figures count up the first time, the real number staying in the page', !!$('adminStats').querySelector('.stat-value.counting') && [...$('adminStats').querySelectorAll('.stat-value')].every(v => /^\d+$/.test(v.textContent)));
     const needCount = rows('Sites').filter(s => isTrue_(s.Active) && (!s.LastCount || Object.values(stockBySite_(s.SiteID)).some(q => q < 0) || (Date.now() - new Date(s.LastCount)) / 86400000 >= 90));
     const needTile = [...$('adminStats').querySelectorAll('.stat')].find(t => /need(s)? a count/.test(t.textContent));
     check('dashboard counts the sites that need a count', needCount.length >= 1 && needTile && needTile.querySelector('.stat-value').textContent === String(needCount.length), needTile && needTile.textContent);

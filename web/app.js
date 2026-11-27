@@ -203,6 +203,67 @@
     bar.dataset.signal = next;
   }
 
+  /** Opened from a site's QR code (5.2): the green outline draws itself round the header and the name wipes in. */
+  function arriveFromQr() {
+    const hero = document.querySelector('#view-home .hero');
+    if (!hero || !motionMs('--t-draw')) return;
+    hero.classList.remove('arriving'); void hero.offsetWidth;
+    hero.classList.add('arriving');
+    // Light theme only: the dark header has no outline to draw
+    if (/inset/.test(getComputedStyle(document.documentElement).getPropertyValue('--hero-outline'))) {
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg'); svg.setAttribute('class', 'hero-draw'); svg.setAttribute('aria-hidden', 'true');
+      const rect = document.createElementNS(ns, 'rect');
+      [['x', 1], ['y', 1], ['rx', 15], ['ry', 15], ['pathLength', 100]].forEach(([k, v]) => rect.setAttribute(k, v));
+      svg.append(rect); hero.append(svg);
+      setTimeout(() => svg.remove(), motionMs('--t-draw') + 400);
+    }
+    setTimeout(() => hero.classList.remove('arriving'), motionMs('--t-draw') + 400);
+  }
+
+  /** Site name bar (5.4): once the header card scrolls up under the top bar, a slim bar keeps the name in view. */
+  let siteBarFrame = 0;
+  function renderSiteBar() {
+    siteBarFrame = 0;
+    const clip = $('siteBarClip');
+    if (!clip || document.body.classList.contains('falling')) return;   // the Do not press egg is moving everything
+    const onVan = state.view === 'view-van', onHome = state.view === 'view-home';
+    const hero = (onVan || onHome) && $(state.view).querySelector('.hero');
+    const bar = document.querySelector('.topbar').getBoundingClientRect();
+    const show = !!hero && hero.getBoundingClientRect().bottom < bar.bottom + 3;
+    if (show) {
+      const name = onVan ? $('vanName').textContent : $('siteName').textContent;
+      if ($('siteBarName').textContent !== name) $('siteBarName').textContent = name;
+      $('siteBarLabel').textContent = onVan ? 'My van' : 'Site';
+      $('siteBarChange').hidden = onVan || $('changeSite').hidden;
+    }
+    if (clip.classList.contains('show') === show) return;
+    clip.classList.toggle('show', show);
+    clip.inert = !show;
+    clip.setAttribute('aria-hidden', String(!show));
+  }
+  function queueSiteBar() { if (!siteBarFrame) siteBarFrame = requestAnimationFrame(renderSiteBar); }
+
+  // Rows further down a list ease in as they scroll into view (5.3); rows already on screen are just there.
+  // Played with the Web Animations API, so the rows' markup never changes (nothing to undo, nothing hidden).
+  const revealer = window.IntersectionObserver ? new IntersectionObserver(entries => entries.forEach(e => {
+    if (!e.isIntersecting) return;
+    revealer.unobserve(e.target);
+    const ms = motionMs('--t-reveal');
+    if (!ms || !e.target.animate) return;
+    e.target.animate([{ opacity: 0, transform: 'translateY(12px)' }, { opacity: 1, transform: 'none' }], { duration: ms, easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)' });
+    const icon = e.target.querySelector('.ricon');
+    if (icon) icon.animate([{ transform: 'scale(0.6)' }, { transform: 'none' }], { duration: ms + 40, delay: 80, easing: 'cubic-bezier(0.3, 1.45, 0.5, 1)', fill: 'backwards' });
+  }), { rootMargin: '0px 0px 40px 0px' }) : null;
+  function revealRows(list) {
+    if (!revealer) return;
+    requestAnimationFrame(() => {
+      if (reducedMotion() || !list.offsetParent) return;
+      const bottom = window.innerHeight + 40;
+      [...list.children].forEach(li => { if (li.getBoundingClientRect().top > bottom) revealer.observe(li); });
+    });
+  }
+
   // How deep each screen is: a bigger number slides in from the right, a smaller one from the left
   const VIEW_DEPTH = { 'view-home': 0, 'view-van': 0, 'view-admin': 0, 'view-stock': 1, 'view-scan': 1, 'view-review': 2, 'view-done': 3 };
   function viewDirection(from, to) {
@@ -223,6 +284,8 @@
     state.view = id;
     renderWhereSwitch(id);
     window.scrollTo(0, 0);
+    renderSiteBar();
+    if (id === 'view-home' && state.arriveQr) { state.arriveQr = false; arriveFromQr(); }
   }
 
   function renderBanner() {
@@ -265,7 +328,14 @@
     const need = isEngineer() && recountNeed(d);
     $('recountCard').hidden = !need;
     if (need) {
-      $('recountCard').className = 'recount-card tone-' + need.tone;
+      // Two soft pulses the first time this site's page opens in a visit, then still (6.6)
+      const nudge = !state.nudged.has(state.site);
+      state.nudged.add(state.site);
+      const card = $('recountCard');
+      const playing = card.classList.contains('nudge') && card.dataset.site === state.site;   // a refresh mid-pulse lets it finish
+      card.dataset.site = state.site;
+      card.className = 'recount-card tone-' + need.tone + (nudge || playing ? ' nudge' : '');
+      if (nudge) card.style.animationDelay = state.arriveQr ? '1100ms' : '';
       $('recountTitle').textContent = need.title;
       $('recountWhy').textContent = need.why;
     }
@@ -309,6 +379,7 @@
         el('div', { class: 'item-name' }, r.name || r.family),
         el('div', { class: 'item-sub' }, [r.place || TYPE_LABEL[r.type] || r.type, r.failed ? 'failed on fit' : '', r.by, r.jobNo ? 'job ' + r.jobNo : '', r.pending ? 'waiting to send' : when(r.at)].filter(Boolean).join(' · '))),
       el('div', { class: 'qty' + (r.qty < 0 ? ' neg' : '') }, (r.qty > 0 ? '+' : '') + r.qty))));
+    revealRows(rl);
   }
 
   const ARROW_IN = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg>';
@@ -327,7 +398,11 @@
     const params = new URLSearchParams(location.search);
     const fromQr = params.get('s');
     if (fromQr) store.set('pt_site', fromQr);
+    state.arriveQr = !!fromQr;   // the outline draws round the header once, on the first site page
+    state.nudged = new Set();
     loadPartsCache();
+    window.addEventListener('scroll', queueSiteBar, { passive: true });
+    window.addEventListener('resize', queueSiteBar, { passive: true });
     renderUserChip();
     bindEvents();
     // Transitions switch on after the first paint, so the theme icon, pill and tabs never animate on load
@@ -1025,6 +1100,8 @@
 
   function showDone(batch) {
     state.doneBatch = batch.batchId;
+    // The tick comes in the job's own colour; parts going into a van get the van pulling away instead (6.1, 6.2)
+    $('view-done').className = 'view tone-' + (TONES[batch.type] || 'green') + (batch.type === 'TO_VAN' || batch.type === 'POSTED' ? ' van-trip' : '');
     $('doneTitle').textContent = (batch.van && VAN_MODES[batch.type].done) || MODES[batch.type].done;
     const parts = batch.count + (batch.count === 1 ? ' part' : ' parts');
     $('doneText').textContent = batch.type === 'COUNT' ? 'Stock updated for ' + batch.siteName + '.'
@@ -1680,6 +1757,17 @@
       stat(items, 'items at ' + holding + (holding === 1 ? ' site' : ' sites'), 'lime'),
       stat(need, need === 1 ? 'site needs a count' : 'sites need a count', need ? 'pink' : 'blue', need ? showNeedCount : null),
       stat(toCheck, toCheck === 1 ? 'new part to check' : 'new parts to check', toCheck ? 'purple' : 'blue', toCheck ? showNewParts : null));
+    // The figures run up from zero the first time the dashboard opens, never on a refresh (3.5). The real number
+    // stays in the page the whole time; a counter drawn over it does the running.
+    if (!admin.counted && motionMs('--t-count')) {
+      box.querySelectorAll('.stat-value').forEach(v => {
+        if (!/^\d+$/.test(v.textContent)) return;
+        v.style.setProperty('--n', v.textContent);
+        v.classList.add('counting');
+        setTimeout(() => v.classList.remove('counting'), motionMs('--t-count') + 80);
+      });
+    }
+    admin.counted = true;
     renderRecovered();
   }
 
@@ -2251,6 +2339,7 @@
     $('vanJobs').addEventListener('click', openJobs);
     $('recountGo').addEventListener('click', () => startMode('COUNT'));
     $('changeSite').addEventListener('click', chooseSite);
+    $('siteBarChange').addEventListener('click', () => $('changeSite').click());
     $('vanStockBtn').addEventListener('click', () => { $('stockFilter').value = ''; renderStock(); show('view-stock'); });
     $('orderParts').addEventListener('click', orderParts);
     $('copyOrder').addEventListener('click', copyOrder);

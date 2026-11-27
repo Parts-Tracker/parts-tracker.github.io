@@ -423,20 +423,31 @@ body.falling, body.falling * { pointer-events: none; }
   --t-arrive: 320ms;
   --t-pop: 260ms;
   --t-done: 600ms;
+  --t-draw: 900ms;
+  --t-reveal: 320ms;
+  --t-bar: 260ms;
+  --t-count: 700ms;
+  --t-tick: 420ms;
+  --t-trip: 2200ms;
+  --t-halo: 1400ms;
 }
 @media (prefers-reduced-motion: reduce) {
   :root { --t-tap: 1ms; --t-quick: 1ms; --t-move: 1ms; --t-glide: 1ms; --t-sheet: 1ms; --t-sheet-out: 1ms; --t-theme: 1ms; --t-spin: 1ms;
     --t-roll: 1ms; --t-fly: 1ms; --t-glow: 1ms; --t-stamp: 1ms; --t-edge: 1ms; --t-comet: 1ms; --t-march: 1ms; --t-sweep: 1ms; --t-breathe: 1ms; --t-scanline: 1ms; --t-send: 1ms;
-    --t-snap: 1ms; --t-stripe: 1ms; --t-write: 1ms; --t-arrive: 1ms; --t-pop: 1ms; --t-done: 1ms; }
+    --t-snap: 1ms; --t-stripe: 1ms; --t-write: 1ms; --t-arrive: 1ms; --t-pop: 1ms; --t-done: 1ms;
+    --t-draw: 1ms; --t-reveal: 1ms; --t-bar: 1ms; --t-count: 1ms; --t-tick: 1ms; --t-trip: 1ms; --t-halo: 1ms; }
   /* Loops are stopped outright, not just shortened */
   .topbar::after, #viewport.awake .guide, #viewport.awake .scanline { animation: none !important; }
   #viewport.awake .scanline { opacity: 0; }
+  #view-done .done-card > *, #view-done .done-card #doneStatus, #view-done .done-icon::before, #view-done .done-icon path, .done-van, .done-puff, .recount-card.nudge, .hero.arriving * { animation: none !important; }
 }
 html.no-motion { --t-tap: 1ms; --t-quick: 1ms; --t-move: 1ms; --t-glide: 1ms; --t-sheet: 1ms; --t-sheet-out: 1ms; --t-theme: 1ms; --t-spin: 1ms;
   --t-roll: 1ms; --t-fly: 1ms; --t-glow: 1ms; --t-stamp: 1ms; --t-edge: 1ms; --t-comet: 1ms; --t-march: 1ms; --t-sweep: 1ms; --t-breathe: 1ms; --t-scanline: 1ms; --t-send: 1ms;
-    --t-snap: 1ms; --t-stripe: 1ms; --t-write: 1ms; --t-arrive: 1ms; --t-pop: 1ms; --t-done: 1ms; }
+    --t-snap: 1ms; --t-stripe: 1ms; --t-write: 1ms; --t-arrive: 1ms; --t-pop: 1ms; --t-done: 1ms;
+    --t-draw: 1ms; --t-reveal: 1ms; --t-bar: 1ms; --t-count: 1ms; --t-tick: 1ms; --t-trip: 1ms; --t-halo: 1ms; }
 html.no-motion .topbar::after, html.no-motion #viewport.awake .guide, html.no-motion #viewport.awake .scanline { animation: none !important; }
 html.no-motion #viewport.awake .scanline { opacity: 0; }
+html.no-motion #view-done .done-card > *, html.no-motion #view-done .done-card #doneStatus, html.no-motion #view-done .done-icon::before, html.no-motion #view-done .done-icon path, html.no-motion .done-van, html.no-motion .done-puff, html.no-motion .recount-card.nudge, html.no-motion .hero.arriving * { animation: none !important; }
 
 /* 1.1 Tiles: quick press, softer release; lift under a mouse only */
 .motion-ready .action { transition: transform var(--t-quick) var(--ease-out), box-shadow var(--t-quick) var(--ease-out); }
@@ -571,3 +582,72 @@ html.theme-fade, html.theme-fade body, html.theme-fade body *:not(svg):not(svg *
 @keyframes pt-comet { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
 @keyframes pt-march { to { background-position: -16px 0; } }
 @keyframes pt-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); opacity: 0.6; } }
+
+/* ---- Motion, batch 3: arrival, scrolling, figures, done screen, recount ---- */
+
+/* 5.2 Opened from a site's QR code: the outline draws round the header card, then the name wipes in */
+.hero.arriving { box-shadow: var(--shadow); }
+.hero-draw { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.hero-draw rect { width: calc(100% - 2px); height: calc(100% - 2px); fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 100; animation: pt-draw var(--t-draw) ease-in-out 150ms backwards; }
+@keyframes pt-draw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+.hero.arriving .hero-label { animation: pt-fade-in 300ms var(--ease-out) backwards; }
+.hero.arriving .site-name { animation: pt-wipe 520ms var(--ease-out) 220ms backwards; }
+.hero.arriving .hero-address { animation: pt-rise 320ms var(--ease-out) 520ms backwards; }
+.hero.arriving .chips span { animation: pt-pop-in 280ms var(--ease-spring) 680ms backwards; }
+.hero.arriving .chips span:nth-child(2) { animation-delay: 740ms; }
+.hero.arriving .chips span:nth-child(n+3) { animation-delay: 800ms; }
+@keyframes pt-wipe { from { clip-path: inset(0 100% 0 0); transform: translateX(-6px); } to { clip-path: inset(0 0 0 0); } }
+
+/* 5.3 Rows below the fold ease up as they scroll into view: played from app.js (revealRows) */
+
+/* 5.4 The site name stays with you: a slim bar slides down under the top bar */
+.site-bar-clip { position: absolute; left: 0; right: 0; top: calc(100% + 3px); overflow: hidden; pointer-events: none; padding-bottom: 12px; }
+.site-bar { display: flex; align-items: center; gap: 10px; padding: 6px max(16px, calc((100% - 640px) / 2 + 16px)); background: var(--hero-bg); color: var(--hero-text);
+  box-shadow: inset 0 -2px 0 var(--accent), 0 4px 12px rgba(0, 0, 0, 0.1); transform: translateY(-110%); }
+.motion-ready .site-bar { transition: transform var(--t-bar) var(--ease-out); }
+.site-bar-clip.show { pointer-events: auto; }
+.site-bar-clip.show .site-bar { transform: none; }
+.site-bar-text { flex: 1; min-width: 0; }
+.site-bar-label { font-size: 0.66rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--hero-label); }
+.site-bar-name { font-weight: 700; font-size: 0.95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.site-bar .hero-change { margin: 0; flex: none; }
+@media print { .site-bar-clip { display: none !important; } }
+
+/* 3.5 Admin figures run up from zero on first load; the real number stays in the page under the counter */
+@property --pt-count { syntax: '<integer>'; inherits: false; initial-value: 0; }
+.stat-value.counting { position: relative; color: transparent; }
+.stat-value.counting::after { content: counter(pt-c); counter-reset: pt-c var(--pt-count); position: absolute; left: 0; top: 0; color: var(--tone-ink, var(--text));
+  animation: pt-count var(--t-count) cubic-bezier(0.2, 0.7, 0.3, 1) forwards; }
+@keyframes pt-count { from { --pt-count: 0; } to { --pt-count: var(--n); } }
+
+/* 6.1 The done tick, in the job's colour: the circle pops, the tick writes itself, one ring goes out */
+#view-done[class*="tone-"] .done-icon { position: relative; background: var(--tone-bg); color: var(--tone-ink); }
+#view-done .done-icon { animation: pt-pop-in var(--t-tick) var(--ease-spring); }
+#view-done .done-icon path { stroke-dasharray: 22; animation: pt-tick 380ms var(--ease-out) 260ms backwards; }
+#view-done .done-icon::before { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--tone-solid, var(--accent)); opacity: 0; animation: pt-ring 700ms var(--ease-out) 380ms; }
+#view-done #doneTitle { animation: pt-rise 320ms var(--ease-out) 360ms backwards; }
+#view-done #doneText { animation: pt-rise 320ms var(--ease-out) 440ms backwards; }
+@keyframes pt-tick { from { stroke-dashoffset: 22; } to { stroke-dashoffset: 0; } }
+@keyframes pt-ring { 0% { opacity: 0.9; transform: scale(1); } 100% { opacity: 0; transform: scale(1.9); } }
+
+/* 6.2 Parts into the van: the van drives in, rocks as it is loaded and pulls away; then the words */
+.done-road { display: none; position: relative; height: 64px; overflow: hidden; margin: 0 -18px 4px; }
+.done-road::after { content: ''; position: absolute; left: 0; right: 0; bottom: 10px; height: 2px; background: repeating-linear-gradient(90deg, var(--border) 0 10px, transparent 10px 18px); }
+.done-van { position: absolute; left: 50%; bottom: 12px; width: 44px; height: 44px; margin-left: -22px; color: var(--tone-ink, var(--text)); animation: pt-trip var(--t-trip) ease-in-out forwards; }
+.done-van svg { display: block; }
+.done-puff { position: absolute; left: 50%; bottom: 20px; width: 8px; height: 8px; margin-left: -30px; border-radius: 50%; background: var(--border); opacity: 0; animation: pt-puff 700ms ease-out 1250ms; }
+.done-puff.p2 { animation-delay: 1350ms; bottom: 24px; }
+#view-done.van-trip .done-road { display: block; }
+#view-done.van-trip .done-icon { display: none; }
+#view-done.van-trip #doneTitle { animation-delay: 1500ms; }
+#view-done.van-trip #doneText { animation-delay: 1580ms; }
+#view-done.van-trip #doneStatus, #view-done.van-trip #doneWarn { animation: pt-rise 320ms var(--ease-out) 1650ms backwards; }
+@keyframes pt-trip { 0% { transform: translateX(-220px); } 35% { transform: translateX(0); } 42% { transform: translateX(-2px) rotate(-1deg); } 55% { transform: none; } 100% { transform: translateX(260px); } }
+@keyframes pt-puff { 0% { opacity: 0.9; transform: scale(0.6); } 100% { opacity: 0; transform: translate(-26px, -6px) scale(1.6); } }
+
+/* 6.6 The recount card gives two soft pulses the first time a site opens in a visit, then stays still */
+.recount-card.nudge { animation: pt-halo var(--t-halo) var(--ease-out) 300ms 2; }
+@keyframes pt-halo { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--tone-solid) 45%, transparent); } to { box-shadow: 0 0 0 12px color-mix(in srgb, var(--tone-solid) 0%, transparent); } }
+#recountGo::after { content: ' →'; display: inline-block; margin-left: 2px; }
+.motion-ready #recountGo::after { transition: transform var(--t-quick) var(--ease-out); }
+@media (hover: hover) and (pointer: fine) { #recountGo:hover::after { transform: translateX(3px); } }
