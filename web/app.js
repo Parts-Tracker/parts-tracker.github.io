@@ -460,6 +460,7 @@
     const body = $('sheetBody'); body.textContent = '';
     [].concat(content).flat().forEach(c => { if (c != null && c !== '') body.append(c); });
     hideToast();
+    $('sheet').scrollTop = 0;
     $('sheet').classList.remove('hidden');
     $('sheetBackdrop').classList.remove('hidden');
     sheetOnClose = onClose || null;
@@ -467,11 +468,30 @@
     if (state.scanner) state.scanner.pause();
   }
   function closeSheet() {
+    if (!$('sheet').classList.contains('hidden')) ghostSheet();
     $('sheet').classList.add('hidden');
     $('sheetBackdrop').classList.add('hidden');
     const fn = sheetOnClose; sheetOnClose = null;
     if (fn) fn();
     resumeScan();
+  }
+  /** The sheet closes at once; a copy of it slides away for 200ms so closing still looks like closing. */
+  function ghostSheet() {
+    if (reducedMotion() || !document.documentElement.classList.contains('motion-ready')) return;
+    const copy = node => {
+      const g = node.cloneNode(true);
+      g.removeAttribute('id');
+      g.querySelectorAll('[id]').forEach(n => n.removeAttribute('id'));
+      g.setAttribute('aria-hidden', 'true');
+      g.inert = true;
+      return g;
+    };
+    const sheet = $('sheet');
+    const g = copy(sheet); g.classList.add('sheet-ghost');
+    const b = copy($('sheetBackdrop')); b.classList.add('backdrop-ghost');
+    document.body.append(b, g);
+    g.scrollTop = sheet.scrollTop;
+    setTimeout(() => { g.remove(); b.remove(); }, 260);
   }
   function resumeScan() {
     if (state.view === 'view-scan' && state.scanner && $('sheet').classList.contains('hidden')) state.scanner.resume();
