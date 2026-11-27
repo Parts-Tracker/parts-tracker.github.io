@@ -232,6 +232,8 @@
     $('doneHome').click();
     check('engineer sees the Site / My van switch', await waitFor(() => !$('whereSwitch').hidden));
     document.querySelector('#whereSwitch [data-where=van]').click();
+    check('motion: the switch pill moves to My van and the van slides in from the right', $('whereSwitch').dataset.side === 'van' && $('view-van').classList.contains('enter-fwd'), [$('whereSwitch').dataset.side, $('view-van').className]);
+    check('motion: the footer bar and falling cards are never slid', !document.querySelector('.view.enter-fwd > .footer-bar[style*=transform]'));
     check('My van opens for the signed-in engineer', await waitFor(() => visible('view-van') && $('vanName').textContent === 'Test Engineer'), $('vanName').textContent);
     check('empty van: kit lists the parts below minimum', await waitFor(() => $('vanKitList').children.length === 2), $('vanKitStatus').textContent);
     check('order quantity tops up to maximum', /Order 4/.test($('vanKitList').textContent) && /Order 2/.test($('vanKitList').textContent), $('vanKitList').textContent);
@@ -298,6 +300,7 @@
 
     $('doneHome').click();
     document.querySelector('#whereSwitch [data-where=site]').click();
+    check('motion: the pill moves back and the site slides in from the left', $('whereSwitch').dataset.side === 'site' && $('view-home').classList.contains('enter-back'), [$('whereSwitch').dataset.side, $('view-home').className]);
     check('switch back to the site', await waitFor(() => visible('view-home') && $('siteName').textContent === 'Sample Print Co'));
 
     // ---- Unused breakdown parts: taken from the site to the van, later returned to Ceva from the van ----
@@ -646,6 +649,7 @@
     Object.defineProperty(vv, 'height', { configurable: true, get: () => innerHeight - kbH });
     Object.defineProperty(vv, 'offsetTop', { configurable: true, get: () => 0 });
     vv.dispatchEvent(new Event('resize'));
+    await Promise.all($('sheet').getAnimations().map(a => a.finished));   // let the sheet finish rising before measuring it
     const withKb = $('sheet').getBoundingClientRect();
     check('sheet sits 32px above the keyboard and fits the space left', Math.abs(withKb.bottom - (innerHeight - kbH - 32)) < 2 && withKb.top >= 0, [withKb.top, withKb.bottom, innerHeight, kbH]);
     delete vv.height; delete vv.offsetTop; vv.dispatchEvent(new Event('resize'));
@@ -1032,6 +1036,8 @@
 
     // Sites list and one site's stock
     document.querySelector('[data-admin-tab=sites]').click();
+    const adminTabs = document.querySelector('#view-admin .tabs');
+    check('motion: the tab fill moves to Sites and the panel slides in from the right', adminTabs.style.getPropertyValue('--tab-i') === '1' && !adminTabs.classList.contains('no-tab') && $('admin-sites').classList.contains('enter-fwd'), [adminTabs.style.cssText, $('admin-sites').className]);
     check('sites tab lists every site', $('siteList').children.length === 2 && $('siteCount').textContent === '2 of 2 sites', $('siteCount').textContent);
     $('siteQuery').value = 'bradford'; $('siteQuery').dispatchEvent(new Event('input'));
     check('site search by town', $('siteList').children.length === 1 && /Demo Graphics/.test($('siteList').textContent));
@@ -1042,9 +1048,27 @@
     check('from the sites list, Back says All sites', $('siteBack').textContent === '‹ All sites');
     $('siteBack').click();
     check('back returns to the sites list', !$('admin-sites').hidden && $('admin-site').hidden);
+    check('motion: back from a site slides the list in from the left', $('admin-sites').classList.contains('enter-back'), $('admin-sites').className);
+    // Closing a sheet: the real sheet hides at once, a copy with no ids slides away and is removed
+    A.chooseSite(() => {}, 'Motion test');
+    check('motion: sheet open', await waitFor(() => !$('sheet').classList.contains('hidden')));
+    $('sheetBackdrop').click();
+    const ghost = document.querySelector('.sheet-ghost');
+    check('motion: sheet hides at once and a copy without ids slides away', $('sheet').classList.contains('hidden') && ghost && !ghost.querySelector('[id]') && ghost.getAttribute('aria-hidden') === 'true' && document.querySelectorAll('#sheetTitle').length === 1);
+    check('motion: the sliding copy is removed', await waitFor(() => !document.querySelector('.sheet-ghost, .backdrop-ghost'), 1000));
+    // Reduced motion: no slides and no sliding copy
+    document.documentElement.classList.add('no-motion');
+    document.querySelector('[data-admin-tab=find]').click();
+    A.chooseSite(() => {}, 'Motion test');
+    await waitFor(() => !$('sheet').classList.contains('hidden'));
+    $('sheetBackdrop').click();
+    check('motion: reduced motion skips the slide and the sliding copy', !$('admin-find').classList.contains('enter-back') && !document.querySelector('.sheet-ghost'), [$('admin-find').className, document.querySelectorAll('.sheet-ghost').length]);
+    document.documentElement.classList.remove('no-motion');
+    document.querySelector('[data-admin-tab=sites]').click();
 
     // QR codes: built on demand, untick to leave out of the print
     document.querySelector('[data-admin-tab=qr]').click();
+    check('motion: the tab fill moves to QR codes', adminTabs.style.getPropertyValue('--tab-i') === '3');
     check('QR tab shows a card per site', await waitFor(() => $('qrGrid').querySelectorAll('.qr-card svg').length === 2));
     const link = [...$('qrGrid').querySelectorAll('.qr-card a')].map(a => a.getAttribute('href')).find(h => h.includes(site.Token)) || '';
     check('QR link opens the site', link.endsWith('?s=' + site.Token), link);

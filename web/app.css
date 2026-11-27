@@ -62,6 +62,12 @@ p { margin: 6px 0; }
 .icon-btn .icon-sun { display: none; }
 .icon-btn.is-dark .icon-sun { display: block; }
 .icon-btn.is-dark .icon-moon { display: none; }
+/* Theme switch: the moon turns away as the sun turns in (2.4) */
+#themeBtn { position: relative; overflow: hidden; }
+#themeBtn svg { position: absolute; inset: 0; margin: auto; }
+#themeBtn .icon-sun, #themeBtn.is-dark .icon-moon { display: block; opacity: 0; transform: rotate(-90deg) scale(0.5); }
+#themeBtn.is-dark .icon-moon { transform: rotate(90deg) scale(0.5); }
+#themeBtn.is-dark .icon-sun { opacity: 1; transform: none; }
 @media (max-width: 560px) { .app-name { display: none; } }
 
 .send-status { font-weight: 600; color: var(--text-muted); }
@@ -97,7 +103,8 @@ p { margin: 6px 0; }
 .action-icon { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex: none; border-radius: 12px; background: var(--accent-soft); color: var(--accent-strong); }
 .action-title { font-weight: 700; font-size: 1rem; }
 .action-sub { font-size: 0.82rem; color: inherit; opacity: 0.75; }
-.action:active { transform: scale(0.98); }
+/* Press sink and hover lift (1.1) */
+.action:active { transform: scale(0.97); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
 
 /* Recent activity */
 .ricon { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; flex: none; border-radius: 999px; font-weight: 700; }
@@ -260,6 +267,12 @@ button.danger:disabled { opacity: 0.6; }
 .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 4px 0 12px; }
 .tabs button { min-height: 44px; font-size: 0.88rem; padding-left: 4px; padding-right: 4px; }
 .tabs button[aria-selected="true"] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 700; }
+/* Sliding fill (2.2): the green fill is one layer under the tabs that moves to the chosen one */
+.tabs { position: relative; }
+.tabs::before { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: calc((100% - 18px) / 4); border-radius: 10px; background: var(--accent); transform: translateX(calc((100% + 6px) * var(--tab-i, 0))); }
+.tabs.no-tab::before { opacity: 0; }
+.tabs button { position: relative; z-index: 1; background: transparent; }
+.tabs button[aria-selected="true"] { background: transparent; }
 .filter-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
 .filter-row select { margin-top: 6px; }
 .part-card { padding-bottom: 6px; }
@@ -300,6 +313,12 @@ button.danger:disabled { opacity: 0.6; }
 .where-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin: 4px 0 10px; background: var(--surface); border-radius: 999px; box-shadow: var(--shadow); }
 .where-switch button { border: 0; border-radius: 999px; min-height: 40px; background: transparent; font-weight: 600; color: var(--text-muted); }
 .where-switch button[aria-selected="true"] { background: var(--accent); color: var(--accent-text); }
+/* Gliding pill (2.1): one green pill under both buttons that slides to the chosen side */
+.where-switch { position: relative; }
+.where-switch::before { content: ''; position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 6px); border-radius: 999px; background: var(--accent); }
+.where-switch[data-side="van"]::before { transform: translateX(calc(100% + 4px)); }
+.where-switch button { position: relative; z-index: 1; }
+.where-switch button[aria-selected="true"] { background: transparent; }
 .where-switch button:disabled { opacity: 0.4; }
 .kit-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .kit-status { font-weight: 600; margin: 6px 0 4px; }
@@ -371,3 +390,69 @@ body.falling, body.falling * { pointer-events: none; }
 @keyframes pt-pop { from { transform: scale(0.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 .egg-shake { animation: pt-shake 0.5s; }
 @keyframes pt-shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+
+/* ---- Motion ----
+   One set of timings for the whole app. Phones that ask for reduced motion (and html.no-motion) get them all at 1ms,
+   so everything lands straight on its end state. Transitions only switch on once the first screen has painted
+   (html.motion-ready), so nothing animates on load. */
+:root {
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease-spring: cubic-bezier(0.3, 1.45, 0.5, 1);
+  --ease-sheet: cubic-bezier(0.2, 1.12, 0.35, 1);
+  --t-tap: 90ms;
+  --t-quick: 180ms;
+  --t-move: 260ms;
+  --t-glide: 300ms;
+  --t-sheet: 360ms;
+  --t-sheet-out: 200ms;
+  --t-theme: 320ms;
+  --t-spin: 420ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --t-tap: 1ms; --t-quick: 1ms; --t-move: 1ms; --t-glide: 1ms; --t-sheet: 1ms; --t-sheet-out: 1ms; --t-theme: 1ms; --t-spin: 1ms; }
+}
+html.no-motion { --t-tap: 1ms; --t-quick: 1ms; --t-move: 1ms; --t-glide: 1ms; --t-sheet: 1ms; --t-sheet-out: 1ms; --t-theme: 1ms; --t-spin: 1ms; }
+
+/* 1.1 Tiles: quick press, softer release; lift under a mouse only */
+.motion-ready .action { transition: transform var(--t-quick) var(--ease-out), box-shadow var(--t-quick) var(--ease-out); }
+.motion-ready .action:active { transition-duration: var(--t-tap); }
+.action-grid .action[class*="tone-"]:active { box-shadow: inset 0 0 0 2px var(--tone-solid), 0 1px 2px rgba(0, 0, 0, 0.08); }
+@media (hover: hover) and (pointer: fine) {
+  .action:hover { transform: translateY(-2px); box-shadow: 0 2px 4px rgba(0, 0, 0, 0.06), 0 12px 24px rgba(0, 0, 0, 0.1); }
+  .action-grid .action[class*="tone-"]:hover { box-shadow: inset 0 0 0 2px var(--tone-solid), 0 2px 4px rgba(0, 0, 0, 0.06), 0 12px 24px rgba(0, 0, 0, 0.1); }
+  .action:active, .action:hover:active { transform: scale(0.97); }
+  .tabs button[aria-selected="false"]:hover { background: var(--accent-soft); border-color: var(--accent); }
+}
+
+/* 2.1 and 2.2: the pill and the tab fill glide with a little spring */
+.motion-ready .where-switch::before, .motion-ready .tabs::before { transition: transform var(--t-glide) var(--ease-spring), opacity var(--t-quick); }
+.motion-ready .where-switch button, .motion-ready .tabs button { transition: color var(--t-quick) var(--ease-out), background-color var(--t-quick), border-color var(--t-quick); }
+
+/* 2.4 Theme: icons turn, and the page eases between themes instead of flashing */
+.motion-ready #themeBtn svg { transition: transform var(--t-spin) var(--ease-spring), opacity var(--t-quick); }
+.motion-ready #themeBtn { transition: transform var(--t-tap); }
+#themeBtn:active { transform: scale(0.92); }
+html.theme-fade, html.theme-fade body, html.theme-fade body *:not(svg):not(svg *) { transition: background-color var(--t-theme) var(--ease-out), color var(--t-theme) var(--ease-out), border-color var(--t-theme) var(--ease-out), box-shadow var(--t-theme) var(--ease-out) !important; }
+
+/* 2.6 Screens: deeper slides in from the right, back from the left. The fixed footer bar stays put, and the
+   Do not press egg's falling cards are left to fall. */
+.view.enter-fwd > :not(.footer-bar):not(.fall-box), .admin-panel.enter-fwd:not(.fall-box) { animation: pt-enter-fwd var(--t-move) var(--ease-out) backwards; }
+.view.enter-back > :not(.footer-bar):not(.fall-box), .admin-panel.enter-back:not(.fall-box) { animation: pt-enter-back var(--t-move) var(--ease-out) backwards; }
+@keyframes pt-enter-fwd { from { opacity: 0; transform: translateX(24px); } }
+@keyframes pt-enter-back { from { opacity: 0; transform: translateX(-24px); } }
+
+/* 5.5 Sheets rise with a little give and their rows follow; closing is quicker (a copy slides away) */
+.motion-ready .sheet { animation: pt-sheet-up var(--t-sheet) var(--ease-sheet); }
+.motion-ready .sheet-backdrop { animation: pt-fade-in var(--t-quick) var(--ease-out); }
+.motion-ready #sheetBody > * { animation: pt-rise var(--t-move) var(--ease-out) backwards; }
+.motion-ready #sheetBody > :nth-child(2) { animation-delay: 40ms; }
+.motion-ready #sheetBody > :nth-child(3) { animation-delay: 80ms; }
+.motion-ready #sheetBody > :nth-child(4) { animation-delay: 120ms; }
+.motion-ready #sheetBody > :nth-child(n+5) { animation-delay: 160ms; }
+.sheet.sheet-ghost { z-index: 20; pointer-events: none; animation: pt-sheet-down var(--t-sheet-out) ease-in forwards; }
+.sheet-backdrop.backdrop-ghost { z-index: 19; pointer-events: none; animation: pt-fade-out var(--t-sheet-out) ease-in forwards; }
+@keyframes pt-sheet-up { from { transform: translateY(100%); } }
+@keyframes pt-sheet-down { to { transform: translateY(100%); } }
+@keyframes pt-fade-in { from { opacity: 0; } }
+@keyframes pt-fade-out { to { opacity: 0; } }
+@keyframes pt-rise { from { opacity: 0; transform: translateY(8px); } }

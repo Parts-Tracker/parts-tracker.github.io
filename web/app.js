@@ -160,9 +160,36 @@
     store.set('pt_parts', { version, list });
   }
 
+  // ---------- Motion ----------
+  const reducedQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  function reducedMotion() {
+    return (reducedQuery && reducedQuery.matches) || document.documentElement.classList.contains('no-motion');
+  }
+  /** Slide a screen or panel in: 'fwd' from the right (going deeper), 'back' from the left. */
+  function slideIn(el, dir) {
+    if (!el) return;
+    el.classList.remove('enter-fwd', 'enter-back');
+    if (!dir || reducedMotion() || !document.documentElement.classList.contains('motion-ready')) return;
+    void el.offsetWidth;   // restart the animation if it is already running
+    el.classList.add('enter-' + dir);
+    clearTimeout(el._enterT);
+    el._enterT = setTimeout(() => el.classList.remove('enter-fwd', 'enter-back'), 600);
+  }
+  // How deep each screen is: a bigger number slides in from the right, a smaller one from the left
+  const VIEW_DEPTH = { 'view-home': 0, 'view-van': 0, 'view-admin': 0, 'view-stock': 1, 'view-scan': 1, 'view-review': 2, 'view-done': 3 };
+  function viewDirection(from, to) {
+    if (!from || from === to || !(from in VIEW_DEPTH) || !(to in VIEW_DEPTH)) return null;   // first screen, loading, no site: no slide
+    if (VIEW_DEPTH[to] !== VIEW_DEPTH[from]) return VIEW_DEPTH[to] > VIEW_DEPTH[from] ? 'fwd' : 'back';
+    if (from === 'view-home' && to === 'view-van') return 'fwd';   // the same way the Site / My van pill moves
+    if (from === 'view-van' && to === 'view-home') return 'back';
+    return null;
+  }
+
   // ---------- Views ----------
   function show(id) {
+    const dir = viewDirection(state.view, id);
     document.querySelectorAll('.view').forEach(v => { v.hidden = v.id !== id; });
+    slideIn($(id), dir);
     if (state.view === 'view-scan' && id !== 'view-scan' && state.scanner) state.scanner.stop();
     if (state.view !== id) hideToast();
     state.view = id;
@@ -274,6 +301,8 @@
     loadPartsCache();
     renderUserChip();
     bindEvents();
+    // Transitions switch on after the first paint, so the theme icon, pill and tabs never animate on load
+    requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.add('motion-ready')));
     registerServiceWorker();
     window.addEventListener('online', () => { state.offline = false; syncQueue(); if (state.site) loadSite(); });
     setInterval(() => syncQueue(), 60000);
@@ -431,6 +460,7 @@
     const body = $('sheetBody'); body.textContent = '';
     [].concat(content).flat().forEach(c => { if (c != null && c !== '') body.append(c); });
     hideToast();
+    $('sheet').scrollTop = 0;
     $('sheet').classList.remove('hidden');
     $('sheetBackdrop').classList.remove('hidden');
     sheetOnClose = onClose || null;
@@ -438,11 +468,30 @@
     if (state.scanner) state.scanner.pause();
   }
   function closeSheet() {
+    if (!$('sheet').classList.contains('hidden')) ghostSheet();
     $('sheet').classList.add('hidden');
     $('sheetBackdrop').classList.add('hidden');
     const fn = sheetOnClose; sheetOnClose = null;
     if (fn) fn();
     resumeScan();
+  }
+  /** The sheet closes at once; a copy of it slides away for 200ms so closing still looks like closing. */
+  function ghostSheet() {
+    if (reducedMotion() || !document.documentElement.classList.contains('motion-ready')) return;
+    const copy = node => {
+      const g = node.cloneNode(true);
+      g.removeAttribute('id');
+      g.querySelectorAll('[id]').forEach(n => n.removeAttribute('id'));
+      g.setAttribute('aria-hidden', 'true');
+      g.inert = true;
+      return g;
+    };
+    const sheet = $('sheet');
+    const g = copy(sheet); g.classList.add('sheet-ghost');
+    const b = copy($('sheetBackdrop')); b.classList.add('backdrop-ghost');
+    document.body.append(b, g);
+    g.scrollTop = sheet.scrollTop;
+    setTimeout(() => { g.remove(); b.remove(); }, 260);
   }
   function resumeScan() {
     if (state.view === 'view-scan' && state.scanner && $('sheet').classList.contains('hidden')) state.scanner.resume();
@@ -1223,6 +1272,7 @@
     const sw = $('whereSwitch');
     sw.hidden = !(isEngineer() && (id === 'view-home' || id === 'view-van'));
     sw.querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', String((b.dataset.where === 'van') === (id === 'view-van'))));
+    if (id === 'view-home' || id === 'view-van') sw.dataset.side = id === 'view-van' ? 'van' : 'site';
     sw.querySelector('[data-where=site]').disabled = !state.data;
   }
   function goHome() {
@@ -1580,10 +1630,28 @@
     renderSites();
   }
 
+  // Admin tabs in the order they sit; the site page and New parts open from a tab, so they slide in as deeper
+  const ADMIN_TAB_ORDER = ['find', 'sites', 'surplus', 'qr'];
+  function adminPanelDirection(from, to) {
+    if (!from || from === to) return null;
+    const a = ADMIN_TAB_ORDER.indexOf(from), b = ADMIN_TAB_ORDER.indexOf(to);
+    if (a < 0 && b < 0) return null;
+    if (b < 0) return 'fwd';
+    if (a < 0) return 'back';
+    return b > a ? 'fwd' : 'back';
+  }
   function showAdminTab(tab) {
+    const dir = adminPanelDirection($('admin-site').hidden ? admin.tab : 'site', tab);   // the site page leaves admin.tab as it was
     admin.tab = tab;
     document.querySelectorAll('[data-admin-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.adminTab === tab)));
+    const tabs = document.querySelector('#view-admin .tabs');
+    if (tabs) {
+      const i = ADMIN_TAB_ORDER.indexOf(tab);
+      tabs.classList.toggle('no-tab', i < 0);
+      if (i >= 0) tabs.style.setProperty('--tab-i', i);
+    }
     ['find', 'sites', 'site', 'new', 'qr', 'surplus'].forEach(t => { $('admin-' + t).hidden = t !== tab; });
+    slideIn($('admin-' + tab), dir);
     if (tab === 'qr') renderQr();
     if (tab === 'surplus') renderSurplus();
   }
@@ -1864,7 +1932,9 @@
     $('siteClose').className = 'btn' + (s.active ? ' danger' : ' primary');
     // Only the site page shows (every other panel hidden); Back returns to the tab it was opened from
     if (!keepScroll && admin.tab !== 'site') admin.siteFrom = admin.tab;
+    const opening = $('admin-site').hidden;
     document.querySelectorAll('#view-admin .admin-panel').forEach(p => { p.hidden = p.id !== 'admin-site'; });
+    if (opening && !keepScroll) slideIn($('admin-site'), 'fwd');
     $('siteBack').textContent = '‹ ' + ({ find: 'Find a part', surplus: 'Surplus', new: 'New parts', qr: 'QR codes' }[admin.siteFrom] || 'All sites');
     if (!keepScroll) window.scrollTo(0, 0);
   }
@@ -2159,8 +2229,15 @@
     const meta = document.querySelector('meta[name=theme-color]');
     if (meta) meta.setAttribute('content', dark ? '#1F1F1F' : '#FFFFFF');
   }
+  let themeFadeTimer = null;
   function toggleTheme() {
     const next = currentTheme() === 'dark' ? 'light' : 'dark';
+    if (!reducedMotion()) {
+      const html = document.documentElement;
+      html.classList.add('theme-fade');
+      clearTimeout(themeFadeTimer);
+      themeFadeTimer = setTimeout(() => html.classList.remove('theme-fade'), 450);
+    }
     document.documentElement.dataset.theme = next;
     store.set('pt_theme', next);
     renderThemeButton();
