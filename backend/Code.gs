@@ -80,6 +80,7 @@ function doPost(e) {
     return json_({ ok: false, code: 'bad_request', error: 'Request was not valid JSON.' });
   }
   try {
+    ALIASES_ = null;   // each request reads the parts list afresh
     const handler = ACTIONS[req.action];
     if (!handler) return json_({ ok: false, code: 'bad_request', error: 'Unknown action.' });
     return json_(Object.assign({ ok: true }, handler(req)));
@@ -218,6 +219,7 @@ function actionSubmit(req) {
     items.forEach(it => {
       const n = normaliseCode(it.code);
       if (!n.family) return;
+      n.family = familyOf_(n.family);   // an alternative part number is booked as its part
       const qty = Math.max(0, Math.floor(Number(it.qty) || 0));
       if (type !== 'COUNT' && qty < 1) return;
       if (!byFamily[n.family]) {
@@ -255,7 +257,7 @@ function actionSubmit(req) {
       // Counted lines set the quantity; families in `zero` are set to 0. Only differences are written.
       const counted = {};
       lines.forEach(l => { counted[l.family] = (counted[l.family] || 0) + l.qty; });
-      (req.zero || []).forEach(f => { const fam = normaliseCode(f).family; if (fam && counted[fam] === undefined) counted[fam] = 0; });
+      (req.zero || []).forEach(f => { const fam = familyOf_(f); if (fam && counted[fam] === undefined) counted[fam] = 0; });
       Object.keys(counted).forEach(fam => {
         const was = current[fam] || 0;
         const delta = counted[fam] - was;
@@ -352,7 +354,7 @@ function vanId_(user) {
 function vanKit_() {
   let rows;
   try { rows = readTable_('VanKit'); } catch (e) { return []; }   // tab not set up yet
-  return rows.map(r => ({ family: normaliseCode(r.Family).family, min: Number(r.Min) || 0, max: Number(r.Max) || 0 }))
+  return rows.map(r => ({ family: familyOf_(r.Family), min: Number(r.Min) || 0, max: Number(r.Max) || 0 }))
     .filter(k => k.family && k.max >= k.min);
 }
 
@@ -661,7 +663,7 @@ function knownModels_(printers, kitRows) {
 function kitsByModel_(kitRows) {
   const out = {};
   (kitRows || readTable_('Kits')).forEach(k => {
-    const m = cleanModel_(k.Model), f = normaliseCode(k.Family).family;
+    const m = cleanModel_(k.Model), f = familyOf_(k.Family);
     if (m && f) (out[m] = out[m] || {})[f] = Number(k.Qty) || 0;
   });
   return out;
@@ -852,7 +854,7 @@ function onItsWay_(siteId) {
   let rows;
   try { rows = readTable_('OnItsWay'); } catch (e) { return []; }
   return rows.filter(r => String(r.Status) === ON_ITS_WAY && (siteId === undefined || String(r.SiteID) === String(siteId)))
-    .map(r => Object.assign(r, { Family: normaliseCode(r.Family).family, Qty: Math.floor(Number(r.Qty) || 0) }))
+    .map(r => Object.assign(r, { Family: familyOf_(r.Family), Qty: Math.floor(Number(r.Qty) || 0) }))
     .filter(r => r.Family && r.Qty > 0);
 }
 
@@ -921,6 +923,31 @@ function normaliseCode(raw) {
   return { exact: s, family: family, warning: 'Unusual code shape' };
 }
 
+/**
+ * Alternative part numbers. One part can have several numbers (eDoc's alternative part numbers, a superseded code):
+ * the others are listed in its ExactCodes cell. { other family: the part's own family }, for families that have no
+ * Parts row of their own. Worked out once per request (doPost clears it).
+ */
+let ALIASES_ = null;
+function aliases_() {
+  if (ALIASES_) return ALIASES_;
+  let parts = [];
+  try { parts = readTable_('Parts'); } catch (e) { /* not set up yet */ }
+  const own = {}, out = {};
+  parts.forEach(p => { own[String(p.Family)] = true; });
+  parts.forEach(p => String(p.ExactCodes || '').split(/[\s,]+/).forEach(c => {
+    const f = c && normaliseCode(c).family;
+    if (f && f !== p.Family && !own[f] && !out[f]) out[f] = String(p.Family);
+  }));
+  ALIASES_ = out;
+  return out;
+}
+/** The family code of any part number, alternative numbers giving their part's own code. */
+function familyOf_(raw) {
+  const f = normaliseCode(raw).family;
+  return (f && aliases_()[f]) || f;
+}
+
 // ---------------------------------------------------------------- stock
 
 function movementColumns_() {
@@ -929,10 +956,12 @@ function movementColumns_() {
   if (last < 2) return [];
   // Columns found by heading, so they can be moved; row holds the whole line keyed by heading
   const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(h => key_(String(h)));
+  const alias = aliases_();
   return sh.getRange(2, 1, last - 1, head.length).getValues().map(r => {
     const row = {};
     head.forEach((h, j) => { if (h) row[h] = r[j]; });
-    return { site: String(row.SiteID), family: String(row.Family), qty: Number(row.Qty) || 0, row: row };
+    // Rows booked under an alternative part number count as its part
+    return { site: String(row.SiteID), family: alias[String(row.Family)] || String(row.Family), qty: Number(row.Qty) || 0, row: row };
   });
 }
 
@@ -1010,11 +1039,11 @@ function countsAs_(parts, kitCodes) {
   const known = {}, link = {}, out = {};
   if (!kitCodes) {
     kitCodes = {};
-    ['Kits', 'VanKit'].forEach(t => { try { readTable_(t).forEach(k => { kitCodes[normaliseCode(k.Family).family] = true; }); } catch (e) { /* tab not set up */ } });
+    ['Kits', 'VanKit'].forEach(t => { try { readTable_(t).forEach(k => { kitCodes[familyOf_(k.Family)] = true; }); } catch (e) { /* tab not set up */ } });
   }
   parts.forEach(p => { known[p.Family] = true; });
   parts.forEach(p => {
-    const to = normaliseCode(p.CountsAs).family;
+    const to = p.CountsAs ? familyOf_(p.CountsAs) : '';
     if (to && to !== p.Family && known[to] && !kitCodes[p.Family]) link[p.Family] = to;
   });
   Object.keys(link).forEach(f => {

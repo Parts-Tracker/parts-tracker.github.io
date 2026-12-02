@@ -558,6 +558,19 @@
     check('count: one of each with a kit of 1 flashes, and the other code is the extra', $('view-scan').classList.contains('flash-extra') && /Over the kit: Filter/.test($('toast').textContent) &&
       altBasket.classList.contains('is-extra') && /1 extra: take back \(kit 1, counts as P053K9189X\)/.test(altBasket.textContent) && !/take back/.test([...$('basketList').children].find(li => li !== altBasket).textContent), $('basketList').textContent);
     A.state.basket = []; $('scanCancel').click(); await waitFor(() => visible('view-home'));
+    // Alternative part numbers in the app: listed in the part's codes, they scan and search as the part
+    appendObjects_('Parts', [{ Family: 'P870K0001X', Name: 'Alias Test Roll (PC)', ExactCodes: 'P870K00010, P871K0002X, P871K00020', Reviewed: true, AddedBy: 'T' }]);
+    await A.loadSite();
+    check('the app knows the alternative numbers', A.state.aliases.get('P871K0002X') === 'P870K0001X', [...(A.state.aliases || new Map())].slice(0, 3));
+    check('searching an alternative number finds the part, once', A.searchParts('871K 0002').map(p => p.family).join() === 'P870K0001X' && A.searchParts('P870K0001').map(p => p.family).join() === 'P870K0001X');
+    tile('BOOK_IN').click(); await waitFor(() => visible('view-scan'));
+    A.handleCode('871K00020', 'barcode');
+    check('scanning an alternative number adds its part', A.state.basket.length === 1 && A.state.basket[0].family === 'P870K0001X' && /Alias Test Roll/.test($('basketList').textContent) && $('sheet').classList.contains('hidden'), A.state.basket);
+    A.state.basket = []; $('scanCancel').click(); await waitFor(() => visible('view-home'));
+    const aliasSubmit = call({ action: 'submit', session: A.state.session, site: site.Token, batchId: 'alias-b1', type: 'BOOK_IN', items: [{ code: 'P871K00020', qty: 1 }] });
+    const aliasRow = rows('Movements').find(m => m.BatchID === 'alias-b1');
+    check('an alternative number is booked as its part, keeping the number scanned', aliasSubmit.ok && aliasRow && aliasRow.Family === 'P870K0001X' && aliasRow.ExactCode === 'P871K00020' && !rows('Parts').some(p => p.Family === 'P871K0002X'), [aliasSubmit.error, aliasRow && aliasRow.Family]);
+    appendObjects_('Movements', [{ MovementID: 'alias-undo', Timestamp: new Date(), SiteID: site.SiteID, Family: 'P870K0001X', ExactCode: 'P870K0001X', Qty: -1, Type: 'COUNT', By: 'T', Role: 'engineer' }]);
     // Evening email: using the other code is a kit use; the kit's own code is ordered
     const aliasFrom = new Date(Date.now() - 1);
     call({ action: 'submit', site: site.Token, batchId: 'al1', type: 'CUSTOMER_FITTED', items: [{ code: 'P053K9999X', qty: 1 }] });
@@ -1474,7 +1487,39 @@
     const sccList = partList_(rows('Parts'));
     check('the parts list sent to phones marks safety critical parts', sccList.find(p => p[0] === 'P333K4444X')[4] === 1 && sccList.find(p => p[0] === 'P334K4444X').length === 4);
 
-    // ---- The admin dashboard only gets the parts list when it has changed ----
+    // ---- Alternative part numbers: one part, several numbers ----
+    appendObjects_('Parts', [
+      { Family: 'P676K9356X', Name: '2nd BTB (EC2/SC2)', ExactCodes: 'P676K9356X', Reviewed: true, AddedBy: 'T' },
+      { Family: 'P677K0760X', Name: '2nd BTB Unit (EC2/SC2)', ExactCodes: 'P677K07600', Reviewed: true, AddedBy: 'eDoc manuals', SafetyCritical: true },
+      { Family: 'P059K8898X', Name: 'T-Tra Roll 1 (Alternate) (OHCF C3/ASF) 059K8898', ExactCodes: 'P059K88980', Reviewed: true, AddedBy: 'eDoc manuals' },
+      { Family: 'P859K0358X', Name: 'T-Tra Roll 1 (Alternate) (OHCF C3/ASF) 859K0358', ExactCodes: 'P859K03580', CountsAs: 'P059K8898X', Reviewed: true, AddedBy: 'eDoc manuals' },
+      { Family: 'P130E2082X', Name: 'Invert In Gate Sensor (Alternate) (SC2/SC)', ExactCodes: '', CountsAs: 'P130E2147X', Reviewed: true, AddedBy: 'eDoc manuals' }]);
+    appendObjects_('Movements', [
+      { MovementID: 'alias-1', Timestamp: new Date(), SiteID: 'ALIAS-TEST', Family: 'P677K0760X', ExactCode: 'P677K07600', Qty: 2, Type: 'BOOK_IN', By: 'T', Role: 'engineer' },
+      { MovementID: 'alias-2', Timestamp: new Date(), SiteID: 'ALIAS-TEST', Family: 'P676K9356X', ExactCode: 'P676K9356X', Qty: 1, Type: 'BOOK_IN', By: 'T', Role: 'engineer' }]);
+    const mergeTab = SpreadsheetApp.getActiveSpreadsheet().insertSheet('edoc-merge');
+    const mergeRows = [['Part Number', 'Name', 'Add codes', 'Remove rows', 'Safety critical', 'Clear counts as'],
+      ['P676K9356X', '', 'P064K03818 P676K93560 P677K0757X P677K07600', 'P677K0760X', '', ''],
+      ['P059K8898X', 'T-Tra Roll 1 (OHCF C3/ASF)', 'P859K03580', 'P859K0358X', '', ''],
+      ['P130E2082X', 'Invert In Gate Sensor (SC2/SC)', '', '', '', 'TRUE'],
+      ['P999K0000X', '', '', '', '', '']];
+    mergeTab.getRange(1, 1, mergeRows.length, 6).setValues(mergeRows);
+    ALIASES_ = null;
+    check('before merging, each number is its own part', stockAll_()['ALIAS-TEST']['P677K0760X'] === 2 && stockAll_()['ALIAS-TEST']['P676K9356X'] === 1);
+    const mPlan = mergePlan_();
+    check('merge preview: 2 rows to remove, 3 parts to update, the missing part skipped', mPlan.remove.length === 2 && mPlan.update.length === 3 && mPlan.missing.join() === 'P999K0000X' && mPlan.withStock.length === 1, [mPlan.remove.length, mPlan.update.length, mPlan.missing, mPlan.withStock]);
+    const mergePartsBefore = rows('Parts').length;
+    mergeParts();
+    const pAfter = rows('Parts'), pRow = f => pAfter.find(p => p.Family === f);
+    check('merge removes the duplicate rows and keeps the part', pAfter.length === mergePartsBefore - 2 && !pRow('P677K0760X') && !pRow('P859K0358X') && pRow('P676K9356X').Name === '2nd BTB (EC2/SC2)');
+    check('the kept part lists every number', ['P064K03818', 'P676K93560', 'P677K0757X', 'P677K07600', 'P677K0760X'].every(c => String(pRow('P676K9356X').ExactCodes).includes(c)), pRow('P676K9356X').ExactCodes);
+    check('merge renames, marks safety critical from a removed row, and clears a wrong Counts as', pRow('P059K8898X').Name === 'T-Tra Roll 1 (OHCF C3/ASF)' && isTrue_(pRow('P676K9356X').SafetyCritical) && !pRow('P130E2082X').CountsAs);
+    mergeParts();
+    check('running merge again changes nothing', rows('Parts').length === mergePartsBefore - 2 && mergePlan_().update.length === 0);
+    ALIASES_ = null;
+    check('stock booked under an alternative number counts as its part', stockAll_()['ALIAS-TEST']['P676K9356X'] === 3 && !stockAll_()['ALIAS-TEST']['P677K0760X'], stockAll_()['ALIAS-TEST']);
+    check('any alternative number gives the part', ['677K 0760X', '677K07600', 'FB064K03818', 'P676K9356X', '859K0358'].map(familyOf_).join() === 'P676K9356X,P676K9356X,P676K9356X,P676K9356X,P059K8898X');
+
     const admSess = call({ action: 'login', site: 'admin', pin: '9999' }).session;
     const admFull = call({ action: 'admin', session: admSess });
     const admSame = call({ action: 'admin', session: admSess, partsVersion: admFull.partsVersion });

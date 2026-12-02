@@ -250,6 +250,102 @@ function logImportPlan_(p) {
   if (p.noName.length) console.log('Skipped, no name (' + p.noName.length + '): ' + p.noName.slice(0, 20).join(', '));
 }
 
+// ---- Alternative part numbers: one part, several numbers ----
+// Upload the merge list as a new tab (File > Import > Upload > Insert new sheet), headings: Part Number (the part
+// kept), Name (blank = keep), Add codes (its other numbers), Remove rows (Parts rows that are really this part),
+// Safety critical, Clear counts as. Run previewMergeParts, then mergeParts, then delete the tab.
+// The other numbers go in the kept part's ExactCodes, so scanning or searching any of them finds it, and stock
+// already booked under a removed row's number counts as the kept part (nothing in Movements is changed).
+
+const MERGE_TABS = ['Merge', 'edoc-merge'];
+
+function previewMergeParts() {
+  logMergePlan_(mergePlan_());
+  console.log('Nothing has been changed. Run mergeParts to do it.');
+}
+
+function mergeParts() {
+  withLock_(() => {
+    const plan = mergePlan_();
+    const sh = sheet_('Parts');
+    const col = h => col_('Parts', h);
+    const sccCol = plan.flag.length ? col('Safety critical') : 0;
+    plan.update.forEach(u => {
+      if (u.codes !== null) sh.getRange(u.row, col('ExactCodes')).setValue(u.codes);
+      if (u.name) sh.getRange(u.row, col('Name')).setValue(u.name);
+      if (u.clear) sh.getRange(u.row, col('Counts as')).setValue('');
+    });
+    plan.flag.forEach(r => sh.getRange(r, sccCol).setValue(true));
+    // Bottom up, so the row numbers above stay right
+    plan.remove.map(r => r.row).sort((a, b) => b - a).forEach(r => sh.deleteRow(r));
+    ALIASES_ = null;
+    logMergePlan_(plan);
+    console.log('Done: ' + plan.remove.length + ' row(s) removed, ' + plan.update.length + ' part(s) updated. You can delete the merge tab now.');
+  });
+}
+
+function mergePlan_() {
+  const tab = MERGE_TABS.map(n => spreadsheet_().getSheetByName(n)).filter(Boolean)[0];
+  if (!tab) throw new Error('No merge tab. Upload edoc-merge.csv with File > Import > Upload > Insert new sheet(s), then run this again.');
+  const rows = readTable_(tab.getName());
+  const parts = readTable_('Parts');
+  const byFamily = {};
+  parts.forEach(p => { byFamily[normaliseCode(p.Family).family] = p; });
+  const stock = {};
+  movementColumns_().forEach(m => { stock[m.family] = (stock[m.family] || 0) + m.qty; });
+  const plan = { tab: tab.getName(), rows: rows.length, update: [], remove: [], flag: [], missing: [], nameUsed: [], withStock: [], notImported: [] };
+  const removing = {};
+  rows.forEach(r => (String(r['Remove rows'] || '').split(/[\s,]+/).filter(Boolean)).forEach(c => { removing[normaliseCode(c).family] = true; }));
+  // Names after the merge, to keep them unique
+  const names = {};
+  parts.forEach(p => { if (!removing[p.Family]) names[String(p.Name).trim().toLowerCase()] = p.Family; });
+  rows.forEach(r => {
+    const f = normaliseCode(r.Family).family, p = byFamily[f];
+    if (!f) return;
+    if (!p) { plan.missing.push(f); return; }
+    if (removing[f]) { plan.missing.push(f + ' (also listed to remove)'); return; }
+    const codes = String(p.ExactCodes || '').split(/[\s,]+/).filter(Boolean);
+    const add = c => { const n = normaliseCode(c); if (n.exact && n.exact !== f && codes.indexOf(n.exact) < 0) codes.push(n.exact); };
+    String(r['Add codes'] || '').split(/[\s,]+/).filter(Boolean).forEach(add);
+    String(r['Remove rows'] || '').split(/[\s,]+/).filter(Boolean).forEach(c => {
+      const g = normaliseCode(c).family, q = byFamily[g];
+      add(g);
+      if (!q || g === f) return;
+      String(q.ExactCodes || '').split(/[\s,]+/).filter(Boolean).forEach(add);
+      plan.remove.push({ row: q._row, family: g, into: f, name: q.Name });
+      if (stock[g]) plan.withStock.push(g + ' (' + stock[g] + ') -> ' + f);
+      if (String(q.AddedBy).trim() !== IMPORT_BY) plan.notImported.push(g + ' ' + q.Name + ' -> ' + f);
+      if (isTrue_(q.SafetyCritical) && !isTrue_(p.SafetyCritical)) plan.flag.push(p._row);
+    });
+    const joined = codes.join(', ');
+    let name = String(r.Name || '').trim();
+    if (name && name !== String(p.Name).trim()) {
+      const used = names[name.toLowerCase()];
+      if (used && used !== f) { plan.nameUsed.push(f + ' ' + name + ' (used by ' + used + ')'); name = ''; }
+      else { delete names[String(p.Name).trim().toLowerCase()]; names[name.toLowerCase()] = f; }
+    } else name = '';
+    const clear = isTrue_(r['Clear counts as']) && !!String(p.CountsAs || '').trim();
+    if (isTrue_(r.SafetyCritical) && !isTrue_(p.SafetyCritical) && plan.flag.indexOf(p._row) < 0) plan.flag.push(p._row);
+    const codesChanged = joined !== String(p.ExactCodes || '');
+    if (codesChanged || name || clear) plan.update.push({ row: p._row, family: f, codes: codesChanged ? joined : null, name: name, from: p.Name, clear: clear });
+  });
+  return plan;
+}
+
+function logMergePlan_(p) {
+  console.log('Merge tab "' + p.tab + '": ' + p.rows + ' row(s).');
+  console.log(p.remove.length + ' Parts row(s) to remove (the same part as another), e.g. ' + p.remove.slice(0, 4).map(r => r.family + ' ' + r.name + ' -> ' + r.into).join('; ') + '.');
+  console.log(p.update.length + ' part(s) to update: ' + p.update.filter(u => u.codes !== null).length + ' get more part numbers, ' +
+    p.update.filter(u => u.name).length + ' renamed, ' + p.update.filter(u => u.clear).length + ' lose a wrong Counts as.');
+  const renames = p.update.filter(u => u.name);
+  if (renames.length) console.log('Renames, e.g. ' + renames.slice(0, 5).map(u => u.from + ' -> ' + u.name).join('; ') + '.');
+  if (p.flag.length) console.log(p.flag.length + ' part(s) to mark Safety critical.');
+  if (p.notImported.length) console.log('Removed rows that were not from the import (check these): ' + p.notImported.join('; '));
+  if (p.withStock.length) console.log('Removed rows with stock: it counts as the kept part from now on: ' + p.withStock.join('; '));
+  if (p.nameUsed.length) console.log('Name kept, the new one is used by another part: ' + p.nameUsed.join('; '));
+  if (p.missing.length) console.log('Not on the Parts tab, skipped: ' + p.missing.slice(0, 30).join(', '));
+}
+
 function previewArchive() {
   const plan = archivePlan_();
   logArchivePlan_(plan);

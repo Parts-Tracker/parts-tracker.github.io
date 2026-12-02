@@ -151,6 +151,16 @@
     state.partsVersion = version || '';
     state.parts = new Map();
     (list || []).forEach(([family, name, codes, countsAs, scc]) => state.parts.set(family, { family, name, codes: String(codes || ''), countsAs: countsAs || '', scc: !!scc }));
+    state.aliases = aliasMap(state.parts);
+  }
+  /** Alternative part numbers (listed in a part's codes, with no part of their own): { family: the part's family }. Same rule as aliases_() in Code.gs. */
+  function aliasMap(parts) {
+    const out = new Map();
+    parts.forEach(p => p.codes.split(/[\s,]+/).forEach(c => {
+      const f = c && C.normalise(c).family;
+      if (f && f !== p.family && !parts.has(f) && !out.has(f)) out.set(f, p.family);
+    }));
+    return out;
   }
   function loadPartsCache() {
     const c = store.get('pt_parts', null);
@@ -650,8 +660,10 @@
 
   /** A code from a barcode, photo, text reading or search. Known parts are added; unknown ones need a name. */
   function handleCode(raw, source) {
-    const n = C.normalise(raw);
+    let n = C.normalise(raw);
     if (!n.family) { resumeScan(); return; }
+    // An alternative part number is the same part
+    if (!state.parts.has(n.family) && state.aliases && state.aliases.has(n.family)) n = Object.assign({}, n, { family: state.aliases.get(n.family) });
     $('viewport').classList.remove('awake');
     const part = state.parts.get(n.family);
     if (part) {
@@ -874,7 +886,7 @@
   }
   /** The machine codes at the end of a part name: "Pene Roll (PC2/PC/EC2)" gives PC2, PC, EC2. */
   function partMachines(name) {
-    const m = String(name).match(/\(([^()]*)\)(?:\s+\S+)?\s*$/);
+    const s = String(name), m = s.match(/\(([^()]*)\)\s*$/) || s.match(/\(([^()]*)\)\s+[^\s()]+\s*$/);   // the last bracket, maybe before a part number
     return m ? m[1].split('/').map(s => s.trim()) : [];
   }
   /** 0 = fits a machine at this site, 1 = names no machine, 2 = for other machines. */
