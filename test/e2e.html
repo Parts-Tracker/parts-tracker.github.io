@@ -55,6 +55,16 @@
     await loadScript('../web/codes.js');
     const codes = ['FFB053K9189X', '059K58130', '676K 3364', 'P676K 3364X', 'PFB607K4403X', '338807E5651X', 'Roller', '127K 58960'];
     check('backend and app part code rules match', codes.every(c => JSON.stringify(normaliseCode(c)) === JSON.stringify(PTCodes.normalise(c))));
+    // Machines a part fits come off the end of its name (they live in the Parts tab's Machines column)
+    const splitCases = [['Tray 1/2 Retard Roll (PC2/PC/SC2/SC/E1136/C810/OHCF C3/HCF B1/HCF/ASF)', 'P859K2733X'], ['Knob (D6 Fin) 003K2524', 'P003K2524X'],
+      ['Knob (D6 Fin) 003K2524', 'P003K9999X'], ['Gear (Z15/47)', 'P007K1234X'], ['Bearing (Length: 6.6mm) (EC2/SC2)', ''], ['Power Cord (FBTW) (C810/D6 Fin/C4/C5 Fin)', ''],
+      ['Filter', ''], ['(PC)', ''], ['Roll (PC2/XY9)', '']];
+    check('backend and app split machines off part names the same way', splitCases.every(([n, f]) => JSON.stringify(splitMachines_(n, f)) === JSON.stringify(PTCodes.splitMachines(n, f))));
+    const sp = splitCases.map(([n, f]) => splitMachines_(n, f));
+    check('machines and the part\'s own number come off a name; other brackets and other numbers stay',
+      sp[0].name === 'Tray 1/2 Retard Roll' && sp[0].machines === 'PC2/PC/SC2/SC/E1136/C810/OHCF C3/HCF B1/HCF/ASF' && sp[1].name === 'Knob' && sp[1].machines === 'D6 Fin' &&
+      sp[2].name === 'Knob (D6 Fin) 003K2524' && !sp[2].machines && sp[3].name === 'Gear (Z15/47)' && sp[4].name === 'Bearing (Length: 6.6mm)' && sp[4].machines === 'EC2/SC2' &&
+      sp[5].name === 'Power Cord (FBTW)' && sp[5].machines === 'C810/D6 Fin/C4/C5 Fin' && sp[6].name === 'Filter' && sp[7].name === '(PC)' && !sp[8].machines, sp);
 
     // ---- Load the real app page for the sample site ----
     history.replaceState(null, '', location.pathname + '?s=' + site.Token);
@@ -1487,16 +1497,42 @@
     check('import keeps the exact codes and the alternate counts as its main part', alt && alt.ExactCodes === 'P806E27540, P806E27541' && alt.CountsAs === 'P006E7927X', alt);
     const fr = rows('Parts').find(p => p.Family === 'P059K6158X');
     check('an existing part not ticked Rename keeps its name and codes', fr.Name === keptPart.Name && fr.ExactCodes === keptPart.ExactCodes, fr);
-    check('an existing part ticked Rename gets the new name', rows('Parts').find(p => p.Family === 'P059K5813X').Name === 'Nudger Roll (PC2/PC/OHCF C3)');
+    const renamed = rows('Parts').find(p => p.Family === 'P059K5813X');
+    check('an existing part ticked Rename gets the new name, its machines in the Machines column', renamed.Name === 'Nudger Roll' && renamed.Machines === 'PC2/PC/OHCF C3', renamed);
+    check('imported names have their machines in the Machines column', alt.Name === 'Left Lift Shaft (Alternate)' && alt.Machines === 'EC2/SC2', alt);
     check('a rename to a name another part already has is skipped', rows('Parts')[0].Family !== 'P053K9189X' && rows('Parts').find(p => p.Family === 'P053K9189X').Name === filterName, [filterName, takenName]);
     check('a renamed part frees its old name for a new part', added.some(p => p.Family === 'P123K4567X' && p.Name === nudgerName), added);
     check('import skips a name already used, a repeat, a bad code, an odd-shaped code and a missing name', !rows('Parts').some(p => ['P124K4567X', 'P222K3333X', 'PFMP-LCF-5940X'].includes(p.Family)) && rows('Parts').filter(p => p.Family === 'P006E7927X').length === 1);
-    const namesNow = rows('Parts').map(p => String(p.Name).toLowerCase());
-    check('part names are still all different', new Set(namesNow).size === namesNow.length);
+    const namesNow = rows('Parts').map(p => fullPartName_(p).toLowerCase());
+    check('part names with their machines are still all different', new Set(namesNow).size === namesNow.length);
     const snapshot = JSON.stringify(rows('Parts'));
     importParts();
     check('running the import again changes nothing', JSON.stringify(rows('Parts')) === snapshot);
     const bootAfter = call({ action: 'bootstrap', site: rows('Sites').find(s => isTrue_(s.Active)).Token });
+
+    // ---- Machines moved out of part names by Set up sheets (2 Dec 2026) ----
+    appendObjects_('Parts', [
+      { Family: 'P859K2733X', Name: 'Tray 1/2 Retard Roll (PC2/PC/SC2/SC/E1136/C810/OHCF C3/HCF B1/HCF/ASF)', ExactCodes: 'P859K27330', Reviewed: true, AddedBy: 'T' },
+      { Family: 'P003K2524X', Name: 'Knob (D6 Fin) 003K2524', ExactCodes: 'P003K25240', Reviewed: true, AddedBy: 'T' },
+      { Family: 'P007K1234X', Name: 'Gear (Z15/47)', ExactCodes: '', Reviewed: false, AddedBy: 'T' },
+      { Family: 'P007K1235X', Name: 'Spring (PC2)', Machines: 'PC', ExactCodes: '', Reviewed: true, AddedBy: 'T' }]);
+    setupSheets_();
+    const mvPart = f => rows('Parts').find(p => p.Family === f);
+    check('setup moves the machines (and the part\'s own number) out of part names', mvPart('P859K2733X').Name === 'Tray 1/2 Retard Roll' &&
+      mvPart('P859K2733X').Machines === 'PC2/PC/SC2/SC/E1136/C810/OHCF C3/HCF B1/HCF/ASF' && mvPart('P003K2524X').Name === 'Knob' && mvPart('P003K2524X').Machines === 'D6 Fin', [mvPart('P859K2733X'), mvPart('P003K2524X')]);
+    check('setup leaves other brackets, and rows that already list their machines', mvPart('P007K1234X').Name === 'Gear (Z15/47)' && !mvPart('P007K1234X').Machines && mvPart('P007K1235X').Name === 'Spring (PC2)' && mvPart('P007K1235X').Machines === 'PC');
+    const mvSnap = JSON.stringify(rows('Parts'));
+    setupSheets_();
+    check('running setup again changes no part names', JSON.stringify(rows('Parts')) === mvSnap);
+    const mvList = partList_(rows('Parts'));
+    check('the phones get the short name and the machines', JSON.stringify(mvList.find(p => p[0] === 'P859K2733X').slice(4)) === JSON.stringify([0, 'PC2/PC/SC2/SC/E1136/C810/OHCF C3/HCF B1/HCF/ASF']) &&
+      mvList.find(p => p[0] === 'P859K2733X')[1] === 'Tray 1/2 Retard Roll' && mvList.find(p => p[0] === 'P059K6158X').length === 4);
+    const pNew = A.partFromRow(['P859K2733X', 'Tray 1/2 Retard Roll', '', '', 0, 'PC2/PC/SC2']), pOld = A.partFromRow(['P003K2524X', 'Knob (D6 Fin) 003K2524', '', '', 1]);
+    check('the app reads the machines, and splits them off a list saved before the Machines column', pNew.name === 'Tray 1/2 Retard Roll' && pNew.machines.join() === 'PC2,PC,SC2' && !pNew.scc &&
+      pOld.name === 'Knob' && pOld.machines.join() === 'D6 Fin' && pOld.scc, [pNew, pOld]);
+    const admMv = call({ action: 'login', site: 'admin', pin: '9999' }).session;
+    const rv = call({ action: 'reviewPart', session: admMv, family: 'P007K1234X', name: 'Idler Gear (EC2/SC2)' });
+    check('an admin naming a part with machines on the end: they go to the Machines column', rv.name === 'Idler Gear' && mvPart('P007K1234X').Name === 'Idler Gear' && mvPart('P007K1234X').Machines === 'EC2/SC2', [rv, mvPart('P007K1234X')]);
     // ---- Safety critical parts (SCC in the manuals) ----
     setupSheets_();
     check('setup adds the Safety critical column to Parts', !!col_('Parts', 'Safety critical'));
@@ -1507,7 +1543,7 @@
     const sccRow = f => rows('Parts').find(p => p.Family === f) || {};
     check('import marks new and existing parts Safety critical', isTrue_(sccRow('P333K4444X').SafetyCritical) && isTrue_(sccRow('P806E2754X').SafetyCritical) && !isTrue_(sccRow('P334K4444X').SafetyCritical));
     const sccList = partList_(rows('Parts'));
-    check('the parts list sent to phones marks safety critical parts', sccList.find(p => p[0] === 'P333K4444X')[4] === 1 && sccList.find(p => p[0] === 'P334K4444X').length === 4);
+    check('the parts list sent to phones marks safety critical parts', sccList.find(p => p[0] === 'P333K4444X')[4] === 1 && sccList.find(p => p[0] === 'P334K4444X')[4] === 0 && sccList.find(p => p[0] === 'P334K4444X')[5] === 'EC');
 
     // ---- Alternative part numbers: one part, several numbers ----
     // As on the live Sheet since the merge (2 Dec): a part lists its other numbers in ExactCodes, none has a row of its own
@@ -1654,11 +1690,17 @@
 
     // ---- Search: at a site, parts for its machines first ----
     const keepWhere = A.state.where, keepData = A.state.data;
-    A.state.parts.set('P900K0001X', { family: 'P900K0001X', name: 'Zeta Test Roll (PC2/PC)', codes: '', countsAs: '' });
-    A.state.parts.set('P900K0002X', { family: 'P900K0002X', name: 'Zeta Test Roll (EC2/SC2/EC/SC)', codes: '', countsAs: '' });
-    A.state.parts.set('P900K0003X', { family: 'P900K0003X', name: 'Zeta Test Roll', codes: '', countsAs: '' });
+    A.state.parts.set('P900K0001X', { family: 'P900K0001X', name: 'Zeta Test Roll', machines: ['PC2', 'PC'], codes: '', countsAs: '' });
+    A.state.parts.set('P900K0002X', { family: 'P900K0002X', name: 'Zeta Test Roll', machines: ['EC2', 'SC2', 'EC', 'SC', 'E1136'], codes: '', countsAs: '' });
+    A.state.parts.set('P900K0003X', { family: 'P900K0003X', name: 'Zeta Test Roll', machines: [], codes: '', countsAs: '' });
     A.state.where = 'site'; A.state.data = Object.assign({}, keepData, { printers: ['EC1100'] });
     const atEc = A.searchParts('zeta test').map(p => p.family);
+    check('search words match the machines too', A.searchParts('zeta test sc2').map(p => p.family).join() === 'P900K0002X');
+    A.openSearch('zeta test');
+    const fitsLines = [...$('sheetBody').querySelectorAll('.pick')].filter(b => /Zeta Test Roll/.test(b.textContent)).map(b => b.querySelector('.item-sub').textContent);
+    $('sheetBackdrop').click();
+    check('search results show what each part fits under its name, this site\'s machines first, cut after three',
+      fitsLines.join(' | ') === 'P900K0002X · fits EC, EC2, SC2 +2 more | P900K0003X | P900K0001X · fits PC2, PC', fitsLines);
     A.state.data = Object.assign({}, keepData, { printers: ['PC1120'] });
     const atPc = A.searchParts('zeta test').map(p => p.family);
     A.state.where = 'van';

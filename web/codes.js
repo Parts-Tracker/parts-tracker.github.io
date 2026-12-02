@@ -58,5 +58,19 @@
       [...f].reduce((n, ch, i) => n + (ch !== family[i]), 0) === 1);
   }
 
-  window.PTCodes = { normalise, findCandidates, findFragments, oneOff };
+  // Short codes for the machines parts fit (the Machines column). Keep splitMachines() identical to splitMachines_() in Code.gs.
+  const MACHINE_TAGS = ['PC2', 'PC', 'EC2', 'SC2', 'EC', 'SC', 'E1136', 'C810', 'OHCF C3', 'HCF B1', 'HCF', 'ASF', 'D6 Fin', 'C4', 'C5 Fin',
+    'Flow PC31', 'Flow PC21', 'Flow PC11'];
+  // "Pinch Roll (SC2/SC)" -> { name: 'Pinch Roll', machines: 'SC2/SC' }; a trailing own part number goes too
+  function splitMachines(name, family) {
+    const s = String(name || '').trim(), keep = { name: s, machines: '' };
+    const m = s.match(/^(.*\S)\s*\(([^()]+)\)(?:\s+(\S+))?$/);
+    if (!m) return keep;
+    const tags = m[2].split('/').map(t => t.trim());
+    if (!tags.every(t => MACHINE_TAGS.indexOf(t) >= 0)) return keep;
+    if (m[3] && m[3].toUpperCase() !== String(family || '').slice(1, 9).toUpperCase()) return keep;
+    return { name: m[1], machines: tags.join('/') };
+  }
+
+  window.PTCodes = { normalise, findCandidates, findFragments, oneOff, splitMachines };
 })();

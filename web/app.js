@@ -150,8 +150,14 @@
   function setParts(version, list) {
     state.partsVersion = version || '';
     state.parts = new Map();
-    (list || []).forEach(([family, name, codes, countsAs, scc]) => state.parts.set(family, { family, name, codes: String(codes || ''), countsAs: countsAs || '', scc: !!scc }));
+    (list || []).forEach(r => { const p = partFromRow(r); state.parts.set(p.family, p); });
     state.aliases = aliasMap(state.parts);
+  }
+  /** A part from the parts list: [family, name, codes, counts as, safety critical, machines] (partList_ in Code.gs). */
+  function partFromRow([family, name, codes, countsAs, scc, machines]) {
+    let ms = String(machines || '');
+    if (!ms) { const s = C.splitMachines(name, family); name = s.name; ms = s.machines; }   // a list from before the Machines column
+    return { family, name: String(name), codes: String(codes || ''), countsAs: countsAs || '', scc: !!scc, machines: ms ? ms.split('/') : [] };
   }
   /** Alternative part numbers (listed in a part's codes, with no part of their own): { family: the part's family }. Same rule as aliases_() in Code.gs. */
   function aliasMap(parts) {
@@ -691,7 +697,7 @@
       n.warning ? el('div', { class: 'warn' }, 'This does not look like a normal part code. Only add it if it matches the box exactly.') : null,
       near.length ? el('div', { class: 'near-parts' }, el('p', { class: 'muted' }, 'Did you mean:'),
         near.map(p => el('button', { class: 'pick', onclick: () => { closeSheet(); handleCode(p.family, source); } },
-          el('span', {}, el('span', { class: 'item-name' }, p.name), el('span', { class: 'item-sub mono' }, p.family))))) : null,
+          el('span', {}, el('span', { class: 'item-name' }, p.name), partSub(p))))) : null,
       el('label', { class: 'muted' }, 'Part name', name),
       err,
       el('div', { class: 'buttons' },
@@ -853,7 +859,7 @@
         closeSheet();
         if (part) handleCode(fam, 'text'); else confirmNewPart(C.normalise(fam), 'text');
       } },
-        el('span', {}, el('span', { class: 'item-name' }, part ? part.name : 'Not in parts list'), el('span', { class: 'item-sub mono' }, fam)),
+        el('span', {}, el('span', { class: 'item-name' }, part ? part.name : 'Not in parts list'), part ? partSub(part) : el('span', { class: 'item-sub mono' }, fam)),
         part ? '' : el('span', { class: 'tag' }, 'check'));
     });
     const frags = (res.fragments || []).slice(0, 3).map(f => el('button', { class: 'pick', onclick: () => { closeSheet(); openSearch(f); } },
@@ -875,8 +881,8 @@
   }
 
   // ---------- Search ----------
-  // Part names end with the machines they fit in short codes, e.g. "Suction Filter (EC2/SC2/EC/SC)". At a site, parts
-  // for that site's machines are listed first.
+  // Each part lists the machines it fits in short codes (the Parts tab's Machines column), e.g. EC2/SC2/EC/SC. At a
+  // site, parts for that site's machines are listed first.
   const MACHINE_CODES = [[/PC2120/, 'PC2'], [/PC1120/, 'PC'], [/EC2100/, 'EC2'], [/EC1100/, 'EC'], [/SC285/, 'SC2'], [/SC1[78]0/, 'SC'], [/E11\d\d/, 'E1136'], [/C810/, 'C810']];
   function siteMachineCodes() {
     const models = state.where === 'site' && state.data ? state.data.printers || [] : [];
@@ -884,15 +890,10 @@
     models.forEach(m => { const s = String(m).toUpperCase().replace(/\s+/g, ''); MACHINE_CODES.forEach(([re, c]) => { if (re.test(s)) out.add(c); }); });
     return out;
   }
-  /** The machine codes at the end of a part name: "Pene Roll (PC2/PC/EC2)" gives PC2, PC, EC2. */
-  function partMachines(name) {
-    const s = String(name), m = s.match(/\(([^()]*)\)\s*$/) || s.match(/\(([^()]*)\)\s+[^\s()]+\s*$/);   // the last bracket, maybe before a part number
-    return m ? m[1].split('/').map(s => s.trim()) : [];
-  }
   /** 0 = fits a machine at this site, 1 = names no machine, 2 = for other machines. */
   function fitRank(p, codes) {
     if (!codes.size) return 0;
-    const ms = partMachines(p.name);
+    const ms = p.machines || [];
     return ms.some(c => codes.has(c)) ? 0 : ms.some(c => /^(PC2?|EC2?|SC2?|E1136|C810)$/.test(c)) ? 2 : 1;
   }
   /** Search hits in order: this site's machines first, then names starting with what was typed, then the list order. */
@@ -901,6 +902,20 @@
     return list.map((p, i) => ({ p, i, k: [extra ? extra(p) : 0, fitRank(p, codes), p.name.toLowerCase().startsWith(first) ? 0 : 1] }))
       .sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.k[2] - b.k[2] || a.i - b.i).map(x => x.p);
   }
+  /** What a part fits, for under its name in search results: "fits E1136, PC2, PC +7 more", this site's machines first. */
+  function fitsText(p) {
+    const ms = p.machines || [];
+    if (!ms.length) return '';
+    const here = siteMachineCodes(), first = ms.filter(m => here.has(m)).concat(ms.filter(m => !here.has(m)));
+    return 'fits ' + first.slice(0, 3).join(', ') + (first.length > 3 ? ' +' + (first.length - 3) + ' more' : '');
+  }
+  /** The grey line under a part's name in a list to pick from: its number, and what it fits. */
+  function partSub(p, tag) {
+    const fits = fitsText(p);
+    return el(tag || 'span', { class: 'item-sub' }, el('span', { class: 'mono' }, p.family), fits ? el('span', { class: 'fits' }, ' · ' + fits) : null);
+  }
+  /** Search words match the name or the machines: "pinch roll sc2". */
+  const nameMatches = (p, words) => { const text = (p.name + ' ' + (p.machines || []).join(' ')).toLowerCase(); return words.every(w => text.includes(w)); };
   function searchParts(q) {
     const raw = String(q || '').toUpperCase().replace(/\s+/g, '');
     const core = raw.replace(/^(PFFB|PFB|FFB|FB|P)(?=\d)/, '');
@@ -909,7 +924,7 @@
     const out = [];
     for (const p of state.parts.values()) {
       const codeHit = core && (p.family.slice(1).startsWith(core.slice(0, 9)) || p.codes.toUpperCase().replace(/[\s,]/g, ' ').includes(core));
-      const nameHit = words.length && words.every(w => p.name.toLowerCase().includes(w));
+      const nameHit = words.length && nameMatches(p, words);
       if (codeHit || nameHit) out.push(p);
     }
     return rankParts(out, q).slice(0, 30);
@@ -922,7 +937,7 @@
       const q = input.value.trim();
       const hits = searchParts(q);
       hits.forEach(p => results.append(el('button', { class: 'pick', onclick: () => { closeSheet(); handleCode(p.family, 'search'); } },
-        el('span', {}, el('span', { class: 'item-name' }, p.name, sccTag(p.family)), el('span', { class: 'item-sub mono' }, p.family)))));
+        el('span', {}, el('span', { class: 'item-name' }, p.name, sccTag(p.family)), partSub(p)))));
       const n = C.normalise(q);
       if (q && !n.warning && !state.parts.get(n.family)) {
         results.append(el('button', { class: 'pick', onclick: () => { closeSheet(); confirmNewPart(n, 'search'); } },
@@ -1682,7 +1697,7 @@
         const vans = where.vanStock.filter(l => l[1] === p.family).map(l => ({ v: where.vans[l[0]], qty: l[2] })).sort((a, b) => b.qty - a.qty);
         const sites = where.siteStock.filter(l => l[1] === p.family).map(l => ({ s: where.sites[l[0]], qty: l[2] })).sort((a, b) => b.qty - a.qty);
         const card = el('div', { class: 'card part-card' }, el('div', { class: 'part-head' },
-          el('div', { class: 'item-main' }, el('div', { class: 'item-name' }, p.name, sccTag(p.family)), el('div', { class: 'item-sub mono' }, p.family))));
+          el('div', { class: 'item-main' }, el('div', { class: 'item-name' }, p.name, sccTag(p.family)), partSub(p, 'div'))));
         if (vans.length) {
           card.append(el('p', { class: 'holders-head' }, "Engineers' vans"), el('ul', { class: 'list' }, vans.map(h =>
             el('li', {}, el('div', { class: 'item-main' }, el('div', { class: 'item-name' }, h.v.me ? 'You' : h.v.name)), el('div', { class: 'qty' }, h.qty)))));
@@ -1850,7 +1865,7 @@
       if (!r.parts && admin.data && admin.data.parts) { r.parts = admin.data.parts; r.partsVersion = admin.data.partsVersion; }
       if (!fromSaved) { const keep = Object.assign({}, r); delete keep.ok; store.set('pt_admin', keep); }
       admin.data = r;
-      admin.parts = new Map((r.parts || []).map(([family, name, codes, countsAs, scc]) => [family, { family, name, codes: String(codes || ''), countsAs: countsAs || '', scc: !!scc }]));
+      admin.parts = new Map((r.parts || []).map(row => { const p = partFromRow(row); return [p.family, p]; }));
       admin.byFamily = new Map();
       admin.bySite = r.sites.map(() => []);
       (r.stock || []).forEach(([si, family, qty]) => {
@@ -2125,7 +2140,7 @@
     const out = [];
     for (const p of partsMap.values()) {
       const codeHit = core.length >= 3 && /\d/.test(core) && (p.family.slice(1).startsWith(core.slice(0, 9)) || p.codes.toUpperCase().replace(/[\s,]+/g, ' ').includes(core));
-      const nameHit = words.length && words.every(w => p.name.toLowerCase().includes(w));
+      const nameHit = words.length && nameMatches(p, words);
       if (codeHit || nameHit) out.push(p);
     }
     return out;
@@ -2164,7 +2179,7 @@
         || (below ? 'Below zero at ' + below + (below === 1 ? ' site' : ' sites') + ': needs a count' : 'Not held anywhere');
       const card = el('div', { class: 'card part-card' },
         el('div', { class: 'part-head' },
-          el('div', { class: 'item-main' }, el('div', { class: 'item-name' }, p.name, sccTag(p.family, admin.parts)), el('div', { class: 'item-sub mono' }, p.family)),
+          el('div', { class: 'item-main' }, el('div', { class: 'item-name' }, p.name, sccTag(p.family, admin.parts)), partSub(p, 'div')),
           el('div', { class: 'part-total' + (held || vans.length ? '' : below ? ' below' : ' none') }, summary)));
       if (vans.length) {
         card.append(el('p', { class: 'holders-head' }, "Engineers' vans"),
@@ -2604,7 +2619,7 @@
   }
 
   // Exposed for automated tests
-  window.PTApp = { state, openJobs, sapText, feedback, handleCode, openSearch, searchParts, openReview, sendReview, startMode, syncQueue, loadSite, openAdmin, showAdminTab, showSiteDetail, admin, openVan, vanShortfall, orderLines, orderParts, smartsheetUrl, returnFormUrl, returnOrigins, chooseSite, openFind, route };
+  window.PTApp = { partFromRow, state, openJobs, sapText, feedback, handleCode, openSearch, searchParts, openReview, sendReview, startMode, syncQueue, loadSite, openAdmin, showAdminTab, showSiteDetail, admin, openVan, vanShortfall, orderLines, orderParts, smartsheetUrl, returnFormUrl, returnOrigins, chooseSite, openFind, route };
 
   init();
 })();

@@ -207,15 +207,15 @@ function importParts() {
   withLock_(() => {
     const plan = importPartsPlan_();
     const now = new Date();
-    const sh = sheet_('Parts'), nameCol = col_('Parts', 'Name');
+    const sh = sheet_('Parts');
     let sccCol = 0;
     if (plan.add.some(p => p.scc) || plan.flag.length) {
       try { sccCol = col_('Parts', 'Safety critical'); } catch (e) { throw new Error('The Parts tab has no "Safety critical" column yet. Run Parts Tracker > Set up sheets first, then run this again.'); }
     }
-    plan.rename.forEach(r => sh.getRange(r.row, nameCol).setValue(r.to));
+    plan.rename.forEach(r => setPartName_(r.part, r.to));
     plan.flag.forEach(r => sh.getRange(r.row, sccCol).setValue(true));
     keptChanged_('Parts');
-    appendObjects_('Parts', plan.add.map(p => ({ Family: p.family, Name: p.name, ExactCodes: p.exact, CountsAs: p.countsAs, SafetyCritical: p.scc ? true : undefined, Reviewed: true, AddedBy: IMPORT_BY, AddedAt: now })));
+    appendObjects_('Parts', plan.add.map(p => ({ Family: p.family, Name: p.name, Machines: p.machines || undefined, ExactCodes: p.exact, CountsAs: p.countsAs, SafetyCritical: p.scc ? true : undefined, Reviewed: true, AddedBy: IMPORT_BY, AddedAt: now })));
     logImportPlan_(plan);
     console.log(plan.add.length + ' part(s) added, ' + plan.rename.length + ' renamed, ' + plan.flag.length + ' existing marked safety critical. You can delete the import tab now.');
   });
@@ -227,7 +227,7 @@ function importPartsPlan_() {
   const rows = readTable_(tab.getName());
   const parts = readTable_('Parts');
   const have = {}, names = {};   // names: lower-case name -> the part number using it
-  parts.forEach(p => { const f = normaliseCode(p.Family).family; have[f] = p; names[String(p.Name).trim().toLowerCase()] = f; });
+  parts.forEach(p => { const f = normaliseCode(p.Family).family; have[f] = p; names[fullPartName_(p).toLowerCase()] = f; });
   const plan = { tab: tab.getName(), rows: rows.length, add: [], rename: [], flag: [], already: 0, badCode: [], noName: [], nameUsed: [], repeated: 0 };
   const seen = {};
   // Existing parts first, so a renamed part's old name is free for the rest
@@ -236,12 +236,12 @@ function importPartsPlan_() {
     if (!p || n.warning || seen[n.family]) return;
     seen[n.family] = true;
     if (isTrue_(r.SafetyCritical) && !isTrue_(p.SafetyCritical)) plan.flag.push({ row: p._row, family: n.family });
-    const from = String(p.Name).trim();
+    const from = fullPartName_(p);
     if (!isTrue_(r.Rename) || !name || name === from) { plan.already++; return; }
     const user = names[name.toLowerCase()];
     if (user && user !== n.family) { plan.nameUsed.push(n.family + ' ' + name); return; }
     delete names[from.toLowerCase()]; names[name.toLowerCase()] = n.family;
-    plan.rename.push({ row: p._row, family: n.family, from, to: name.slice(0, 120) });
+    plan.rename.push({ row: p._row, family: n.family, from, to: name.slice(0, 120), part: p });
   });
   rows.forEach(r => {
     const n = normaliseCode(r.Family), name = String(r.Name || '').trim();
@@ -254,7 +254,8 @@ function importPartsPlan_() {
     // All its numbers, alternative part numbers included
     const exact = String(r.ExactCodes || '').split(/[\s,]+/).filter(Boolean).map(c => normaliseCode(c).exact).filter((c, i, a) => c && a.indexOf(c) === i);
     const to = normaliseCode(r.CountsAs).family;
-    plan.add.push({ family: n.family, name: name.slice(0, 120), exact: exact.join(', '), countsAs: to && to !== n.family ? to : '', scc: isTrue_(r.SafetyCritical) });
+    const named = splitMachines_(name.slice(0, 120), n.family);
+    plan.add.push({ family: n.family, name: named.name, machines: named.machines, exact: exact.join(', '), countsAs: to && to !== n.family ? to : '', scc: isTrue_(r.SafetyCritical) });
   });
   return plan;
 }
@@ -430,8 +431,38 @@ function setupSheets_() {
   addSmallKits_();
   addNameLookups_();
   protectMovements_();
+  moveMachinesOutOfNames_();
   installChangeTrigger_();
   keptChangedAll_();   // columns may have been added
+}
+
+/**
+ * Part names used to end with every machine they fit, e.g. "Tray 1/2 Retard Roll (PC2/PC/SC2/SC/E1136/C810/OHCF C3/HCF B1/
+ * HCF/ASF)", and some with their own number after that ("Knob (D6 Fin) 003K2524"). This moves the machines to the
+ * Machines column and drops the number, so names stay short (Justin, 2 Dec 2026). Only rows with an empty Machines cell
+ * are changed, so running it again changes nothing. Name + " (" + Machines + ")" gives the old name back, less the number.
+ */
+function moveMachinesOutOfNames_() {
+  withLock_(() => {
+    const sh = sheet_('Parts'), n = sh.getLastRow() - 1;
+    if (n < 1) return;
+    const column = h => sh.getRange(2, col_('Parts', h), n, 1);
+    const names = column('Name').getValues(), machines = column('Machines').getValues(), families = column('Part Number').getValues();
+    let moved = 0;
+    names.forEach((r, i) => {
+      if (String(machines[i][0]).trim()) return;
+      const s = splitMachines_(r[0], String(families[i][0]).trim());
+      if (!s.machines) return;
+      r[0] = s.name;
+      machines[i][0] = s.machines;
+      moved++;
+    });
+    if (!moved) return;
+    column('Name').setValues(names);
+    column('Machines').setValues(machines);
+    keptChanged_('Parts');
+    console.log(moved + ' part name(s) shortened: their machines are now in the Machines column.');
+  });
 }
 
 /** Installs onSheetChange (once): inserted or deleted rows aren't seen by onEdit. */

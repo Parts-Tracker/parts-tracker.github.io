@@ -29,7 +29,7 @@ const SHEETS = {
   Printers: ['SiteID', 'Model', 'Serial', 'No kit'],   // No kit TRUE: a machine with no Up Time Kit (e.g. a training machine)
   // Counts as: another part number this one can stand in for in a kit. Safety critical: an SCC part in the service
   // manual (replace the whole unit, never take it apart)
-  Parts: ['Part Number', 'Name', 'ExactCodes', 'Cost', 'Reviewed', 'AddedBy', 'AddedAt', 'Counts as', 'Safety critical'],
+  Parts: ['Part Number', 'Name', 'Machines', 'ExactCodes', 'Cost', 'Reviewed', 'AddedBy', 'AddedAt', 'Counts as', 'Safety critical'],
   Users: ['UserID', 'Name', 'Role', 'PIN', 'PinHash', 'Active', 'Email', 'Postcode', 'ByBox'],   // last three fill the van order form
   Movements: ['MovementID', 'Timestamp', 'SiteID', 'Part Number', 'ExactCode', 'Qty', 'Type', 'JobNo', 'By', 'Role', 'Device', 'Note', 'BatchID', 'Source'],
   Kits: ['Model', 'Part Number', 'Qty', 'Name'],   // Name is a lookup from the Parts tab, filled in by setup
@@ -239,7 +239,8 @@ function actionSubmit(req) {
       const qty = Math.max(0, Math.floor(Number(it.qty) || 0));
       if (type !== 'COUNT' && qty < 1) return;
       if (!byFamily[n.family]) {
-        const part = { Family: n.family, Name: String(it.name || '').trim().slice(0, 120) || 'Unnamed part', ExactCodes: n.exact, Cost: '', Reviewed: false, AddedBy: by, AddedAt: new Date() };
+        const named = splitMachines_(String(it.name || '').trim().slice(0, 120) || 'Unnamed part', n.family);
+        const part = { Family: n.family, Name: named.name, Machines: named.machines || undefined, ExactCodes: n.exact, Cost: '', Reviewed: false, AddedBy: by, AddedAt: new Date() };
         byFamily[n.family] = part;
         newParts.push(part);
       } else if (n.exact !== n.family) {
@@ -817,10 +818,10 @@ function actionReviewPart(req) {
   if (String(user.Role).toLowerCase() !== 'admin') throw err_('forbidden', 'Admins only.');
   const part = readTable_('Parts').find(p => p.Family === String(req.family || ''));
   if (!part) throw err_('bad_request', 'That part is not in the parts list.');
-  const name = String(req.name || '').trim().slice(0, 120);
-  if (name) setCell_('Parts', part._row, 'Name', name);
+  const typed = String(req.name || '').trim().slice(0, 120);
+  const name = typed ? setPartName_(part, typed) : part.Name;
   setCell_('Parts', part._row, 'Reviewed', true);
-  return { family: part.Family, name: name || part.Name };
+  return { family: part.Family, name: name };
 }
 
 /**
@@ -1050,6 +1051,47 @@ function recentMovements_(moves, names, limit) {
   });
 }
 
+// ---------------------------------------------------------------- machines a part fits
+
+/** Short codes for the machines (and feeders and finishers) parts fit, as the Machines column lists them. */
+const MACHINE_TAGS = ['PC2', 'PC', 'EC2', 'SC2', 'EC', 'SC', 'E1136', 'C810', 'OHCF C3', 'HCF B1', 'HCF', 'ASF', 'D6 Fin', 'C4', 'C5 Fin',
+  'Flow PC31', 'Flow PC21', 'Flow PC11'];
+
+/**
+ * Splits the machines off the end of a part name: "Pinch Roll (SC2/SC)" gives { name: 'Pinch Roll', machines: 'SC2/SC' }.
+ * Names used to end with the part's own number too, to keep them unique ("Knob (D6 Fin) 003K2524"): that goes as well,
+ * since the number is shown with the name everywhere. Any other bracket, e.g. "Gear (Z15/47)", stays in the name.
+ * Same rule as PTCodes.splitMachines in web/codes.js.
+ */
+function splitMachines_(name, family) {
+  const s = String(name || '').trim(), keep = { name: s, machines: '' };
+  const m = s.match(/^(.*\S)\s*\(([^()]+)\)(?:\s+(\S+))?$/);
+  if (!m) return keep;
+  const tags = m[2].split('/').map(t => t.trim());
+  if (!tags.every(t => MACHINE_TAGS.indexOf(t) >= 0)) return keep;
+  if (m[3] && m[3].toUpperCase() !== String(family || '').slice(1, 9).toUpperCase()) return keep;
+  return { name: m[1], machines: tags.join('/') };
+}
+
+/** The name as it was before the Machines column: "Pinch Roll (SC2/SC)". Names are unique this way. */
+function fullPartName_(p) {
+  return String(p.Name || '').trim() + (String(p.Machines || '').trim() ? ' (' + String(p.Machines).trim() + ')' : '');
+}
+
+/**
+ * Writes a part's name. Machines typed on the end go to the Machines column (the whole name stays in the Name column
+ * if the Sheet has no Machines column yet). Returns the name written.
+ */
+function setPartName_(part, typed) {
+  const s = splitMachines_(typed, part.Family);
+  if (s.machines) {
+    try { col_('Parts', 'Machines'); } catch (e) { setCell_('Parts', part._row, 'Name', typed); return typed; }
+    setCell_('Parts', part._row, 'Machines', s.machines);
+  }
+  setCell_('Parts', part._row, 'Name', s.name);
+  return s.name;
+}
+
 function partNames_(parts) {
   const names = {};
   parts.forEach(p => { names[p.Family] = p.Name; });
@@ -1059,17 +1101,25 @@ function partNames_(parts) {
 function partsVersion_(parts) {
   if (parts.version) return parts.version;   // the kept parts list carries it already worked out
   const t = Date.now();
-  const text = parts.map(p => p.Family + '|' + p.Name + '|' + p.ExactCodes + '|' + (p.CountsAs || '') + (isTrue_(p.SafetyCritical) ? '|SCC' : '')).join('\n');
+  const text = parts.map(p => p.Family + '|' + p.Name + '|' + (p.Machines || '') + '|' + p.ExactCodes + '|' + (p.CountsAs || '') + (isTrue_(p.SafetyCritical) ? '|SCC' : '')).join('\n');
   const version = hex_(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, text, Utilities.Charset.UTF_8));
   time_('parts version', t);
   return version;
 }
 
-/** The parts list for the app: [family, name, exact codes, the kit part it counts as ('' if none), 1 if safety critical]. */
+/**
+ * The parts list for the app: [family, name, exact codes, the kit part it counts as ('' if none), 1 if safety critical,
+ * the machines it fits, e.g. 'PC2/PC']. The last two are left off when empty (0 for not safety critical if machines follow).
+ */
 function partList_(parts) {
   const t = Date.now();
   const as = countsAs_(parts);
-  const out = parts.map(p => { const r = [p.Family, p.Name, String(p.ExactCodes || ''), as[p.Family] || '']; if (isTrue_(p.SafetyCritical)) r.push(1); return r; });
+  const out = parts.map(p => {
+    const r = [p.Family, p.Name, String(p.ExactCodes || ''), as[p.Family] || ''], machines = String(p.Machines || '');
+    if (machines) r.push(isTrue_(p.SafetyCritical) ? 1 : 0, machines);
+    else if (isTrue_(p.SafetyCritical)) r.push(1);
+    return r;
+  });
   time_('parts list for the phone', t);
   return out;
 }
@@ -1358,7 +1408,7 @@ function appendObjects_(name, objects) {
  * Sheet, and so does kept_() while the lock is held, so nothing is ever written by an out-of-date row number.
  * Movements is not kept: it changes with every booking.
  */
-const KEPT_KEY = 'kept:v1:';
+const KEPT_KEY = 'kept:v2:';   // v2: the Parts copy has Machines
 const KEPT_TABS = ['Parts', 'Sites', 'Settings', 'Printers', 'OnItsWay', 'Kits', 'VanKit'];
 const KEPT_SECONDS = 21600;   // 6 hours, the longest the script cache keeps anything
 const KEPT_CHUNK = 30000;     // characters per cache entry (the cache takes up to 100 KB each)
@@ -1411,7 +1461,7 @@ function kept_(name) {
 }
 
 /**
- * The Parts tab for reading only: rows with Family, Name, ExactCodes, CountsAs and SafetyCritical. From the kept copy,
+ * The Parts tab for reading only: rows with Family, Name, Machines, ExactCodes, CountsAs and SafetyCritical. From the kept copy,
  * the list also carries .version and .aliases, already worked out.
  */
 function parts_() {
@@ -1465,7 +1515,7 @@ function keepRead_() {
 /** What is kept of a tab: the Parts tab as the parts list with its version and alternative numbers; other tabs whole. */
 function packKept_(name, rows) {
   if (name === 'Parts') return {
-    rows: rows.map(p => [String(p.Family), String(p.Name), String(p.ExactCodes || ''), String(p.CountsAs || ''), isTrue_(p.SafetyCritical) ? 1 : 0]),
+    rows: rows.map(p => [String(p.Family), String(p.Name), String(p.ExactCodes || ''), String(p.CountsAs || ''), isTrue_(p.SafetyCritical) ? 1 : 0, String(p.Machines || '')]),
     version: partsVersion_(rows), aliases: aliasMap_(rows)
   };
   const head = Object.keys(rows[0] || {});
@@ -1475,7 +1525,7 @@ function packKept_(name, rows) {
 /** Fresh row objects from a kept copy, dates as dates again. */
 function unpackKept_(name, kept) {
   if (name === 'Parts') {
-    const list = kept.rows.map(r => ({ Family: r[0], Name: r[1], ExactCodes: r[2], CountsAs: r[3], SafetyCritical: r[4] === 1 }));
+    const list = kept.rows.map(r => ({ Family: r[0], Name: r[1], ExactCodes: r[2], CountsAs: r[3], SafetyCritical: r[4] === 1, Machines: r[5] || '' }));
     list.version = kept.version;
     list.aliases = kept.aliases;
     return list;
