@@ -56,6 +56,7 @@
     }
     setFrozenRows() {}
     deleteRow(r) { this.data.splice(r - 1, 1); }
+    clear() { this.data = []; return this; }
     deleteRows(r, n) { this.data.splice(r - 1, n); }
     insertColumnAfter(c) {
       this.data.forEach(line => { if (line.length > c) line.splice(c, 0, ''); });
@@ -74,6 +75,7 @@
     getName: () => 'Parts Tracker (test)',
     getSheetByName: n => sheets[n] || null,
     insertSheet: n => (sheets[n] = new Sheet(n)),
+    deleteSheet: sh => { Object.keys(sheets).forEach(k => { if (sheets[k] === sh) delete sheets[k]; }); },
     getSheets: () => Object.values(sheets)
   };
   spreadsheet.getUrl = () => 'https://docs.google.com/spreadsheets/d/main/edit';

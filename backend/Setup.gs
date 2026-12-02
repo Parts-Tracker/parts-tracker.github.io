@@ -167,7 +167,7 @@ function logKitPlan_(plan, preview) {
 // if wanted, ExactCodes, Counts as, Safety critical and Rename. Run previewImportParts to see what would happen, then importParts.
 // A part already on the Parts tab keeps its name unless its row has Rename = TRUE.
 
-const IMPORT_TABS = ['Import', 'edoc-parts-import'];
+const IMPORT_TABS = ['parts-restore', 'Import', 'edoc-parts-import'];   // the first one found is used
 const IMPORT_BY = 'eDoc manuals';
 
 function previewImportParts() {
@@ -194,7 +194,7 @@ function importParts() {
     plan.rename.forEach(r => sh.getRange(r.row, nameCol).setValue(r.to));
     plan.relabel.forEach(r => sh.getRange(r.row, byCol).setValue(IMPORT_BY));
     plan.flag.forEach(r => sh.getRange(r.row, sccCol).setValue(true));
-    appendObjects_('Parts', plan.add.map(p => ({ Family: p.family, Name: p.name, ExactCodes: p.exact, CountsAs: p.countsAs, SafetyCritical: p.scc ? true : undefined, Reviewed: true, AddedBy: IMPORT_BY, AddedAt: now })));
+    appendObjects_('Parts', plan.add.map(p => ({ Family: p.family, Name: p.name, ExactCodes: p.exact, CountsAs: p.countsAs, SafetyCritical: p.scc ? true : undefined, Reviewed: true, AddedBy: p.by || IMPORT_BY, AddedAt: now })));
     logImportPlan_(plan);
     console.log(plan.add.length + ' part(s) added, ' + plan.rename.length + ' renamed, ' + plan.relabel.length + ' relabelled, ' + plan.flag.length + ' existing marked safety critical. You can delete the import tab now.');
   });
@@ -225,15 +225,17 @@ function importPartsPlan_() {
   });
   rows.forEach(r => {
     const n = normaliseCode(r.Family), name = String(r.Name || '').trim();
-    if (!n.family || n.warning) { plan.badCode.push(String(r.Family)); return; }
+    // Codes of an unusual shape (e.g. inkjet parts) only come back from a restore list
+    if (!n.family || (n.warning && plan.tab !== 'parts-restore')) { plan.badCode.push(String(r.Family)); return; }
     if (have[n.family]) return;   // dealt with above
     if (seen[n.family]) { plan.repeated++; return; }
     if (!name) { plan.noName.push(n.family); return; }
     if (names[name.toLowerCase()]) { plan.nameUsed.push(n.family + ' ' + name); return; }
     seen[n.family] = true; names[name.toLowerCase()] = n.family;
-    const exact = String(r.ExactCodes || '').split(/[\s,]+/).filter(Boolean).map(c => normaliseCode(c).exact).filter(c => normaliseCode(c).family === n.family);
+    // All its numbers, alternative part numbers included
+    const exact = String(r.ExactCodes || '').split(/[\s,]+/).filter(Boolean).map(c => normaliseCode(c).exact).filter((c, i, a) => c && a.indexOf(c) === i);
     const to = normaliseCode(r.CountsAs).family;
-    plan.add.push({ family: n.family, name: name.slice(0, 120), exact: exact.join(', '), countsAs: to && to !== n.family ? to : '', scc: isTrue_(r.SafetyCritical) });
+    plan.add.push({ family: n.family, name: name.slice(0, 120), exact: exact.join(', '), countsAs: to && to !== n.family ? to : '', scc: isTrue_(r.SafetyCritical), by: String(r.AddedBy || '').trim() });
   });
   return plan;
 }
@@ -269,15 +271,31 @@ function mergeParts() {
     const plan = mergePlan_();
     const sh = sheet_('Parts');
     const col = h => col_('Parts', h);
+    const famCol = col('Part Number');
     const sccCol = plan.flag.length ? col('Safety critical') : 0;
+    // Every write and delete first checks the row still holds that part, finding it again if rows have moved
+    // (someone deleting or sorting rows while this runs): it never changes or deletes the wrong part.
+    const rowOf = (family, row) => {
+      if (row && normaliseCode(sh.getRange(row, famCol).getValue()).family === family) return row;
+      const fams = sh.getRange(1, famCol, sh.getLastRow(), 1).getValues();
+      for (let i = 1; i < fams.length; i++) if (normaliseCode(fams[i][0]).family === family) return i + 1;
+      return 0;
+    };
+    const missed = [];
     plan.update.forEach(u => {
-      if (u.codes !== null) sh.getRange(u.row, col('ExactCodes')).setValue(u.codes);
-      if (u.name) sh.getRange(u.row, col('Name')).setValue(u.name);
-      if (u.clear) sh.getRange(u.row, col('Counts as')).setValue('');
+      const r = rowOf(u.family, u.row);
+      if (!r) { missed.push(u.family); return; }
+      if (u.codes !== null) sh.getRange(r, col('ExactCodes')).setValue(u.codes);
+      if (u.name) sh.getRange(r, col('Name')).setValue(u.name);
+      if (u.clear) sh.getRange(r, col('Counts as')).setValue('');
+      if (u.flag) sh.getRange(r, sccCol).setValue(true);
     });
-    plan.flag.forEach(r => sh.getRange(r, sccCol).setValue(true));
     // Bottom up, so the row numbers above stay right
-    plan.remove.map(r => r.row).sort((a, b) => b - a).forEach(r => sh.deleteRow(r));
+    plan.remove.slice().sort((a, b) => b.row - a.row).forEach(x => {
+      const r = rowOf(x.family, x.row);
+      if (r) sh.deleteRow(r); else missed.push(x.family);
+    });
+    if (missed.length) console.log('Not found when it came to it (left alone): ' + missed.join(', '));
     ALIASES_ = null;
     logMergePlan_(plan);
     console.log('Done: ' + plan.remove.length + ' row(s) removed, ' + plan.update.length + ' part(s) updated. You can delete the merge tab now.');
@@ -315,7 +333,7 @@ function mergePlan_() {
       plan.remove.push({ row: q._row, family: g, into: f, name: q.Name });
       if (stock[g]) plan.withStock.push(g + ' (' + stock[g] + ') -> ' + f);
       if (String(q.AddedBy).trim() !== IMPORT_BY) plan.notImported.push(g + ' ' + q.Name + ' -> ' + f);
-      if (isTrue_(q.SafetyCritical) && !isTrue_(p.SafetyCritical)) plan.flag.push(p._row);
+      if (isTrue_(q.SafetyCritical) && !isTrue_(p.SafetyCritical) && plan.flag.indexOf(f) < 0) plan.flag.push(f);
     });
     const joined = codes.join(', ');
     let name = String(r.Name || '').trim();
@@ -325,9 +343,10 @@ function mergePlan_() {
       else { delete names[String(p.Name).trim().toLowerCase()]; names[name.toLowerCase()] = f; }
     } else name = '';
     const clear = isTrue_(r['Clear counts as']) && !!String(p.CountsAs || '').trim();
-    if (isTrue_(r.SafetyCritical) && !isTrue_(p.SafetyCritical) && plan.flag.indexOf(p._row) < 0) plan.flag.push(p._row);
+    if (isTrue_(r.SafetyCritical) && !isTrue_(p.SafetyCritical) && plan.flag.indexOf(f) < 0) plan.flag.push(f);
+    const flag = plan.flag.indexOf(f) >= 0;
     const codesChanged = joined !== String(p.ExactCodes || '');
-    if (codesChanged || name || clear) plan.update.push({ row: p._row, family: f, codes: codesChanged ? joined : null, name: name, from: p.Name, clear: clear });
+    if (codesChanged || name || clear || flag) plan.update.push({ row: p._row, family: f, codes: codesChanged ? joined : null, name: name, from: p.Name, clear: clear, flag: flag });
   });
   return plan;
 }

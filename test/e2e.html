@@ -1516,6 +1516,32 @@
     check('merge renames, marks safety critical from a removed row, and clears a wrong Counts as', pRow('P059K8898X').Name === 'T-Tra Roll 1 (OHCF C3/ASF)' && isTrue_(pRow('P676K9356X').SafetyCritical) && !pRow('P130E2082X').CountsAs);
     mergeParts();
     check('running merge again changes nothing', rows('Parts').length === mergePartsBefore - 2 && mergePlan_().update.length === 0);
+    // Rows deleted above while it runs (2 Dec: three rows went mid-run and every delete hit the row 3 below)
+    appendObjects_('Parts', [
+      { Family: 'P501K0001X', Name: 'Shift Test Keep A', ExactCodes: '', Reviewed: true, AddedBy: 'T' },
+      { Family: 'P501K0002X', Name: 'Shift Test Gone', ExactCodes: '', Reviewed: true, AddedBy: 'T' },
+      { Family: 'P501K0003X', Name: 'Shift Test Main', ExactCodes: '', Reviewed: true, AddedBy: 'T' },
+      { Family: 'P501K0004X', Name: 'Shift Test Dup', ExactCodes: '', Reviewed: true, AddedBy: 'eDoc manuals' },
+      { Family: 'P501K0005X', Name: 'Shift Test Keep B', ExactCodes: '', Reviewed: true, AddedBy: 'T' },
+      { Family: 'P501K0006X', Name: 'Shift Test Keep C', ExactCodes: '', Reviewed: true, AddedBy: 'T' }]);
+    mergeTab.clear();
+    mergeTab.getRange(1, 1, 2, 4).setValues([['Part Number', 'Name', 'Add codes', 'Remove rows'], ['P501K0003X', 'Shift Test Main (EC)', '', 'P501K0004X']]);
+    const stalePlan = mergePlan_(), realPlan = mergePlan_;
+    const goneRow = rows('Parts').find(p => p.Family === 'P501K0002X')._row;
+    SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Parts').deleteRow(goneRow);   // someone deletes a row above
+    mergePlan_ = () => stalePlan;
+    try { mergeParts(); } finally { mergePlan_ = realPlan; }
+    const shiftLeft = rows('Parts').filter(p => /^P501K/.test(p.Family)).map(p => p.Family + ':' + p.Name);
+    check('merge never changes or deletes the wrong row when rows move while it runs', shiftLeft.join() === 'P501K0001X:Shift Test Keep A,P501K0003X:Shift Test Main (EC),P501K0005X:Shift Test Keep B,P501K0006X:Shift Test Keep C', shiftLeft);
+    // Putting parts back from a restore list: odd codes and all their numbers kept
+    const restoreTab = SpreadsheetApp.getActiveSpreadsheet().insertSheet('parts-restore');
+    restoreTab.getRange(1, 1, 3, 4).setValues([['Part Number', 'Name', 'ExactCodes', 'AddedBy'],
+      ['PFMP-LCF-5940X', 'Restore Test Vent Filter', '', 'Restored'], ['P502K0001X', 'Restore Test Blower (ASF)', 'P502K00011, P503K0002X, P503K00021', '']]);
+    importParts();
+    const rFind = f => rows('Parts').find(p => p.Family === f) || {};
+    check('a restore list brings back odd codes, the numbers and who added it', rFind('PFMP-LCF-5940X').Name === 'Restore Test Vent Filter' && rFind('PFMP-LCF-5940X').AddedBy === 'Restored' &&
+      rFind('P502K0001X').ExactCodes === 'P502K00011, P503K0002X, P503K00021' && rFind('P502K0001X').AddedBy === 'eDoc manuals', [rFind('PFMP-LCF-5940X'), rFind('P502K0001X').ExactCodes]);
+    SpreadsheetApp.getActiveSpreadsheet().deleteSheet(restoreTab);
     ALIASES_ = null;
     check('stock booked under an alternative number counts as its part', stockAll_()['ALIAS-TEST']['P676K9356X'] === 3 && !stockAll_()['ALIAS-TEST']['P677K0760X'], stockAll_()['ALIAS-TEST']);
     check('any alternative number gives the part', ['677K 0760X', '677K07600', 'FB064K03818', 'P676K9356X', '859K0358'].map(familyOf_).join() === 'P676K9356X,P676K9356X,P676K9356X,P676K9356X,P059K8898X');
