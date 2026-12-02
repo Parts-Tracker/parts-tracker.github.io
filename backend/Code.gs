@@ -87,6 +87,7 @@ function doPost(e) {
     const handler = ACTIONS[req.action];
     if (!handler) return json_({ ok: false, code: 'bad_request', error: 'Unknown action.' });
     const out = Object.assign({ ok: true }, handler(req));
+    keepRead_();
     if (req.timing) out.timing = { total: Date.now() - start, steps: TIMES_ };
     return json_(out);
   } catch (err) {
@@ -131,7 +132,7 @@ function actionBootstrap(req) {
   const parts = parts_();
   const names = partNames_(parts);
   const moves = movementsAt_(site.SiteID);
-  const printers = readTable_('Printers').filter(p => String(p.SiteID) === String(site.SiteID));
+  const printers = kept_('Printers').filter(p => String(p.SiteID) === String(site.SiteID));
   const out = {
     site: { id: site.SiteID, name: site.Name, address: site.Address, postcode: site.Postcode, lastCount: iso_(site.LastCount) },
     printers: printers.map(p => p.Model),
@@ -218,7 +219,7 @@ function actionSubmit(req) {
 
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
-  forgetAll_();   // another request may have written while this one waited
+  lockTaken_();
   try {
     // The phone retries batches it could not confirm, so ignore one already recorded
     if (batchSeen_(batchId)) {
@@ -339,6 +340,7 @@ function actionSubmit(req) {
     if (vanAfter) out.vanStock = stockLines_(vanAfter, names);
     return out;
   } finally {
+    lockReleased_();
     lock.releaseLock();
   }
 }
@@ -351,7 +353,7 @@ function actionSites(req) {
   const user = sessionUser_(req.session, false);
   if (['engineer', 'admin'].indexOf(String(user.Role).toLowerCase()) < 0) throw err_('forbidden', 'Engineers only.');
   return {
-    sites: readTable_('Sites').filter(s => isTrue_(s.Active) && s.Name && s.Token)
+    sites: kept_('Sites').filter(s => isTrue_(s.Active) && s.Name && s.Token)
       .map(s => ({ id: s.SiteID, name: s.Name, town: s.Address, postcode: s.Postcode, token: s.Token }))
   };
 }
@@ -368,7 +370,7 @@ function vanId_(user) {
 /** The van kit: one list of parts with minimum and maximum levels, shared by every engineer. */
 function vanKit_() {
   let rows;
-  try { rows = readTable_('VanKit'); } catch (e) { return []; }   // tab not set up yet
+  try { rows = kept_('VanKit'); } catch (e) { return []; }   // tab not set up yet
   return rows.map(r => ({ family: familyOf_(r.Family), min: Number(r.Min) || 0, max: Number(r.Max) || 0 }))
     .filter(k => k.family && k.max >= k.min);
 }
@@ -421,11 +423,11 @@ function actionMyJobs(req) {
   const van = vanId_(user);
   const names = partNames_(parts_());
   const siteNames = {};
-  readTable_('Sites').forEach(s => { siteNames[String(s.SiteID)] = s.Name; });
+  kept_('Sites').forEach(s => { siteNames[String(s.SiteID)] = s.Name; });
   let kits = null;   // read only if an old line needs a guess
   const guess = m => {
     if (m.site === van) return 'Van Kit';
-    kits = kits || kitWanted_(readTable_('Printers'));
+    kits = kits || kitWanted_(kept_('Printers'));
     return (kits[m.site] || {})[m.family] ? 'Uptime Kit' : 'Ordered for job';
   };
   const jobs = {};
@@ -457,6 +459,7 @@ function actionMyJobs(req) {
 function actionAdmin(req) {
   const user = sessionUser_(req.session, false);
   if (String(user.Role).toLowerCase() !== 'admin') throw err_('forbidden', 'Admins only.');
+  readFresh_();
   // Closed sites are included (active: false) so they can be reopened
   const sites = ensureSiteTokens_().filter(s => s.Name);
   const moves = movementColumns_();
@@ -484,12 +487,7 @@ function actionAdmin(req) {
       if (qty > 0) totals[site] = (totals[site] || 0) + qty;
     });
   });
-  // The dashboard always reads the Parts tab, and refreshes the copy the app's other requests use
-  const gen = partsGen_();
-  forget_('Parts');
   const parts = readTable_('Parts'), version = partsVersion_(parts);
-  parts.version = version;
-  keepParts_(gen, parts);
   const vans = vanHoldings_(stockAt, user);
   const spare = surplus_(sites, moves, stockAt, printers, kitRows, countsAs_(parts));
   return {
@@ -542,7 +540,7 @@ function actionWhereIs(req) {
   const stockAt = stockAll_();
   const vans = vanHoldings_(stockAt, user);
   const sites = [], siteStock = [];
-  readTable_('Sites').filter(s => isTrue_(s.Active) && s.Name).forEach(s => {
+  kept_('Sites').filter(s => isTrue_(s.Active) && s.Name).forEach(s => {
     const held = stockAt[String(s.SiteID)] || {};
     const lines = Object.keys(held).filter(f => held[f] > 0);
     if (!lines.length) return;
@@ -674,15 +672,15 @@ function kitWanted_(printers, kitRows) {
 /** Every model in use or with a kit, for the admin's pick list. Pass the tabs if they have already been read. */
 function knownModels_(printers, kitRows) {
   const set = {};
-  (printers || readTable_('Printers')).forEach(p => { const m = cleanModel_(p.Model); if (m) set[m] = true; });
-  (kitRows || readTable_('Kits')).forEach(k => { const m = cleanModel_(k.Model); if (m) set[m] = true; });
+  (printers || kept_('Printers')).forEach(p => { const m = cleanModel_(p.Model); if (m) set[m] = true; });
+  (kitRows || kept_('Kits')).forEach(k => { const m = cleanModel_(k.Model); if (m) set[m] = true; });
   return Object.keys(set).sort();
 }
 
 /** { MODEL: { family: qty } } from the Kits tab (pass its rows if already read). */
 function kitsByModel_(kitRows) {
   const out = {};
-  (kitRows || readTable_('Kits')).forEach(k => {
+  (kitRows || kept_('Kits')).forEach(k => {
     const m = cleanModel_(k.Model), f = familyOf_(k.Family);
     if (m && f) (out[m] = out[m] || {})[f] = Number(k.Qty) || 0;
   });
@@ -692,8 +690,17 @@ function kitsByModel_(kitRows) {
 function withLock_(fn) {
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
-  forgetAll_();   // another request may have written while this one waited
-  try { return fn(); } finally { lock.releaseLock(); }
+  lockTaken_();
+  try { return fn(); } finally { lockReleased_(); lock.releaseLock(); }
+}
+
+/** With the lock held: another request may have written while this one waited, so everything is read again, from the Sheet. */
+function lockTaken_() {
+  forgetAll_();
+  if (CACHE_) CACHE_.fresh = true;
+}
+function lockReleased_() {
+  if (CACHE_) CACHE_.fresh = false;
 }
 
 function siteById_(id, mustBeOpen) {
@@ -871,7 +878,7 @@ const ON_ITS_WAY = 'On its way';
 /** Rows of the OnItsWay tab still on their way (one site's, or all), oldest first. [] if the tab isn't set up yet. */
 function onItsWay_(siteId) {
   let rows;
-  try { rows = readTable_('OnItsWay'); } catch (e) { return []; }
+  try { rows = kept_('OnItsWay'); } catch (e) { return []; }   // inside the lock: from the Sheet
   return rows.filter(r => String(r.Status) === ON_ITS_WAY && (siteId === undefined || String(r.SiteID) === String(siteId)))
     .map(r => Object.assign(r, { Family: familyOf_(r.Family), Qty: Math.floor(Number(r.Qty) || 0) }))
     .filter(r => r.Family && r.Qty > 0);
@@ -1077,7 +1084,7 @@ function countsAs_(parts, kitCodes) {
   const known = {}, link = {}, out = {};
   if (!kitCodes) {
     kitCodes = {};
-    ['Kits', 'VanKit'].forEach(t => { try { readTable_(t).forEach(k => { kitCodes[familyOf_(k.Family)] = true; }); } catch (e) { /* tab not set up */ } });
+    ['Kits', 'VanKit'].forEach(t => { try { kept_(t).forEach(k => { kitCodes[familyOf_(k.Family)] = true; }); } catch (e) { /* tab not set up */ } });
   }
   parts.forEach(p => { known[p.Family] = true; });
   parts.forEach(p => {
@@ -1122,13 +1129,16 @@ function rememberBatch_(batchId) {
 function siteFromToken_(token) {
   token = String(token || '').trim();
   if (token.length < 16) throw err_('bad_site', 'This QR code is not valid. Ask for a new one.');
-  const site = readTable_('Sites').find(s => String(s.Token) === token);
+  const site = kept_('Sites').find(s => String(s.Token) === token);
   if (!site || !isTrue_(site.Active)) throw err_('bad_site', 'This site is not recognised. The QR code may have been replaced.');
   return site;
 }
 
+/** Writes one of a site's fields. Its row is found again in the Sheet: the site may come from the kept copy. */
 function setSiteField_(site, field, value) {
-  setCell_('Sites', site._row, field, value);
+  const row = readTable_('Sites').find(s => String(s.SiteID) === String(site.SiteID));
+  if (!row) throw err_('bad_request', 'That site was not found.');
+  setCell_('Sites', row._row, field, value);
 }
 
 /** 1-based column of a heading in a tab. Found by name, so columns can be moved or unused ones deleted. */
@@ -1299,17 +1309,17 @@ function setCell_(tab, row, heading, value) {
   const rows = CACHE_ && CACHE_['rows:' + tab];
   const r = rows && rows.find(x => x._row === row);
   if (r) r[key_(heading)] = value;
-  if (tab === 'Parts') partsChanged_();
+  keptChanged_(tab);
 }
 
 /** Deletes a row: the rows below it move up, so the tab is read again next time. */
 function deleteRow_(tab, row) {
   sheet_(tab).deleteRow(row);
   forget_(tab);
+  keptChanged_(tab);
   if (tab === 'Parts') {   // its numbers may have been another part's alternatives
     ALIASES_ = null;
     forget_('Movements');
-    partsChanged_();
   }
 }
 
@@ -1331,93 +1341,150 @@ function appendObjects_(name, objects) {
   }
   objects.forEach((o, i) => { o._row = start + i; });
   forget_(name);
-  if (name === 'Parts') partsChanged_();
+  keptChanged_(name);
 }
 
-// ---------------------------------------------------------------- the parts list between requests
+// ---------------------------------------------------------------- tabs kept between requests
 
 /*
- * Reading the Parts tab (thousands of rows) is most of a site load, so the parts list (part number, name, numbers,
- * Counts as, Safety critical) is also kept in the script cache between requests. It is read from the Sheet again
- * whenever it may have changed:
- * - the app writes to the Parts tab (setCell_, deleteRow_, appendObjects_), or a setup function does;
- * - someone edits the Parts tab (onEdit in Setup.gs);
- * - its number of rows changes (deleted or inserted rows, which onEdit does not see);
- * - the admin dashboard loads: it always reads the tab and refreshes the copy;
- * - and after PARTS_CACHE_SECONDS at the latest.
- * The copy is only ever read. Anything that writes to the Parts tab reads the tab itself (readTable_), so it never
- * writes by an out-of-date row number.
+ * Every tab read is a round trip to Sheets of a quarter to three-quarters of a second, however small the tab, and the
+ * Parts tab is thousands of rows. So the tabs that rarely change (KEPT_TABS) are kept in the script cache between
+ * requests too. A kept tab is read from the Sheet again whenever it may have changed:
+ * - the app writes to it (setCell_, deleteRow_, appendObjects_), or a setup function does;
+ * - someone edits it (onEdit), or inserts or deletes rows or columns anywhere (onSheetChange, installed by setup);
+ * - the admin dashboard loads: it always reads the Sheet, and refreshes the kept copies;
+ * - and after KEPT_SECONDS at the latest.
+ * Kept copies are only for reading, through kept_() and parts_(). Writes never use one: readTable_ always reads the
+ * Sheet, and so does kept_() while the lock is held, so nothing is ever written by an out-of-date row number.
+ * Movements is not kept: it changes with every booking.
  */
-const PARTS_KEY = 'parts:v2';
-const PARTS_CACHE_SECONDS = 21600;   // 6 hours, the longest the script cache keeps anything
-const PARTS_CHUNK = 30000;           // characters per cache entry (the cache takes up to 100 KB each)
-const PARTS_MAX_CHUNKS = 60;
+const KEPT_KEY = 'kept:v1:';
+const KEPT_TABS = ['Parts', 'Sites', 'Settings', 'Printers', 'OnItsWay', 'Kits', 'VanKit'];
+const KEPT_SECONDS = 21600;   // 6 hours, the longest the script cache keeps anything
+const KEPT_CHUNK = 30000;     // characters per cache entry (the cache takes up to 100 KB each)
+const keptChunks_ = name => (name === 'Parts' ? 60 : 10);   // the most entries one tab may use
 
-/** The Parts tab is about to change, or has: the kept copy is out of date. */
-function partsChanged_() {
-  CacheService.getScriptCache().put(PARTS_KEY + ':gen', Utilities.getUuid(), PARTS_CACHE_SECONDS);
-  if (CACHE_) delete CACHE_.parts;
+/** A kept tab has changed, or is about to: the next read is from the Sheet. */
+function keptChanged_(name) {
+  if (KEPT_TABS.indexOf(name) < 0) return;
+  CacheService.getScriptCache().put(KEPT_KEY + name + ':gen', Utilities.getUuid(), KEPT_SECONDS);
+  if (CACHE_) delete CACHE_['kept:' + name];
 }
 
-/** Changes whenever the Parts tab does. Read before reading the tab, so a copy is only kept if nothing changed meanwhile. */
-function partsGen_() {
-  const cache = CacheService.getScriptCache();
-  let gen = cache.get(PARTS_KEY + ':gen');
-  if (!gen) { gen = Utilities.getUuid(); cache.put(PARTS_KEY + ':gen', gen, PARTS_CACHE_SECONDS); }
-  return gen;
-}
-
-/**
- * Keeps the parts list read from the Sheet for the next requests, with its version and alternative numbers worked
- * out, unless the tab changed while it was being read.
- */
-function keepParts_(gen, parts) {
-  const t = Date.now();
-  const text = JSON.stringify({
-    rows: parts.map(p => [String(p.Family), String(p.Name), String(p.ExactCodes || ''), String(p.CountsAs || ''), isTrue_(p.SafetyCritical) ? 1 : 0]),
-    version: partsVersion_(parts), aliases: aliasMap_(parts)
-  });
-  const n = Math.ceil(text.length / PARTS_CHUNK);
-  const cache = CacheService.getScriptCache();
-  if (n > PARTS_MAX_CHUNKS || cache.get(PARTS_KEY + ':gen') !== gen) return;
+/** Rows or columns inserted or deleted (onSheetChange), or setup changed the tabs: every kept tab is read again. */
+function keptChangedAll_() {
   const put = {};
-  put[PARTS_KEY + ':meta'] = JSON.stringify({ gen: gen, lastRow: sheet_('Parts').getLastRow(), n: n });
-  for (let i = 0; i < n; i++) put[PARTS_KEY + ':' + i] = text.slice(i * PARTS_CHUNK, (i + 1) * PARTS_CHUNK);
-  try { cache.putAll(put, PARTS_CACHE_SECONDS); } catch (e) { /* the cache is full or busy: the Sheet is read next time */ }
-  time_('keep the parts list (' + n + ' parts of the cache)', t);
+  KEPT_TABS.forEach(n => { put[KEPT_KEY + n + ':gen'] = Utilities.getUuid(); });
+  CacheService.getScriptCache().putAll(put, KEPT_SECONDS);
+  if (CACHE_) KEPT_TABS.forEach(n => { delete CACHE_['kept:' + n]; });
+}
+
+/** { tab: generation }: changes whenever the tab does. Taken before reading, so a copy is only kept if nothing changed meanwhile. */
+function keptGens_(names) {
+  const cache = CacheService.getScriptCache(), got = cache.getAll(names.map(n => KEPT_KEY + n + ':gen'));
+  const out = {}, put = {};
+  names.forEach(n => { const k = KEPT_KEY + n + ':gen'; out[n] = got[k] || (put[k] = Utilities.getUuid()); });
+  if (Object.keys(put).length) cache.putAll(put, KEPT_SECONDS);
+  return out;
+}
+
+/** The admin dashboard reads every tab from the Sheet, and what it reads refreshes the kept copies (see keepRead_). */
+function readFresh_() {
+  if (!CACHE_) return;
+  CACHE_.fresh = true;
+  KEPT_TABS.forEach(forget_);
+  CACHE_.keep = keptGens_(KEPT_TABS);
 }
 
 /**
- * The Parts tab for reading only: rows with Family, Name, ExactCodes, CountsAs and SafetyCritical, from the kept copy
- * when nothing has changed (the list then also carries .version and .aliases). Anything that writes, or needs the
- * other columns, uses readTable_('Parts').
+ * A tab for reading only: its kept copy when it has not changed, otherwise the Sheet (and what is read is kept at the
+ * end of the request). Anything that writes uses readTable_.
+ */
+function kept_(name) {
+  if (!CACHE_ || CACHE_.fresh || CACHE_['rows:' + name]) return readTable_(name);   // outside a request, with the lock, or already read
+  if (!CACHE_['fetched:' + name]) fetchKept_(name === 'Parts' ? ['Parts'] : KEPT_TABS.filter(n => n !== 'Parts'));
+  const kept = CACHE_['kept:' + name];
+  if (kept) return unpackKept_(name, kept);
+  const rows = readTable_(name);
+  (CACHE_.keep = CACHE_.keep || {})[name] = CACHE_['gen:' + name];
+  return rows;
+}
+
+/**
+ * The Parts tab for reading only: rows with Family, Name, ExactCodes, CountsAs and SafetyCritical. From the kept copy,
+ * the list also carries .version and .aliases, already worked out.
  */
 function parts_() {
-  if (!CACHE_ || CACHE_['rows:Parts']) return readTable_('Parts');   // outside a request, or already read in this one
-  if (!CACHE_.parts) {
-    const t = Date.now();
-    const keys = [PARTS_KEY + ':gen', PARTS_KEY + ':meta'];
-    for (let i = 0; i < PARTS_MAX_CHUNKS; i++) keys.push(PARTS_KEY + ':' + i);
-    const got = CacheService.getScriptCache().getAll(keys);
-    const gen = got[keys[0]], meta = got[keys[1]] ? JSON.parse(got[keys[1]]) : null;
+  return kept_('Parts');
+}
+
+/** Fetches the kept copies of some tabs in one go (the small tabs together, the Parts tab by itself). */
+function fetchKept_(names) {
+  const t = Date.now();
+  const keys = [];
+  names.forEach(n => {
+    keys.push(KEPT_KEY + n + ':gen', KEPT_KEY + n + ':meta');
+    for (let i = 0; i < keptChunks_(n); i++) keys.push(KEPT_KEY + n + ':' + i);
+  });
+  const cache = CacheService.getScriptCache(), got = cache.getAll(keys), newGens = {};
+  names.forEach(n => {
+    CACHE_['fetched:' + n] = true;
+    const gen = got[KEPT_KEY + n + ':gen'] || (newGens[KEPT_KEY + n + ':gen'] = Utilities.getUuid());
+    CACHE_['gen:' + n] = gen;
+    const meta = got[KEPT_KEY + n + ':meta'] ? JSON.parse(got[KEPT_KEY + n + ':meta']) : null;
+    if (!meta || meta.gen !== gen) return;
     const text = [];
-    if (gen && meta && meta.gen === gen && meta.lastRow === sheet_('Parts').getLastRow()) {
-      for (let i = 0; i < meta.n; i++) text.push(got[PARTS_KEY + ':' + i]);
-    }
-    if (!text.length || text.some(t => typeof t !== 'string')) {
-      const g = partsGen_();
-      const rows = readTable_('Parts');
-      keepParts_(g, rows);
-      return rows;
-    }
-    CACHE_.parts = JSON.parse(text.join(''));
-    time_('parts list from the kept copy', t);
+    for (let i = 0; i < meta.n; i++) text.push(got[KEPT_KEY + n + ':' + i]);
+    if (text.every(x => typeof x === 'string')) CACHE_['kept:' + n] = JSON.parse(text.join(''));
+  });
+  if (Object.keys(newGens).length) cache.putAll(newGens, KEPT_SECONDS);
+  time_('kept copies from the cache (' + names.filter(n => CACHE_['kept:' + n]).join(', ') + ')', t);
+}
+
+/** Keeps the kept tabs this request read from the Sheet, for the next requests, unless one changed meanwhile. */
+function keepRead_() {
+  const want = CACHE_ && CACHE_.keep;
+  if (!want) return;
+  const names = Object.keys(want).filter(n => want[n] && CACHE_['rows:' + n]);
+  if (!names.length) return;
+  const t = Date.now();
+  const cache = CacheService.getScriptCache(), gens = cache.getAll(names.map(n => KEPT_KEY + n + ':gen'));
+  const put = {}, kept = [];
+  names.filter(n => gens[KEPT_KEY + n + ':gen'] === want[n]).forEach(n => {
+    const text = JSON.stringify(packKept_(n, CACHE_['rows:' + n]));
+    const count = Math.ceil(text.length / KEPT_CHUNK);
+    if (count > keptChunks_(n)) return;
+    put[KEPT_KEY + n + ':meta'] = JSON.stringify({ gen: want[n], n: count });
+    for (let i = 0; i < count; i++) put[KEPT_KEY + n + ':' + i] = text.slice(i * KEPT_CHUNK, (i + 1) * KEPT_CHUNK);
+    kept.push(n);
+  });
+  if (kept.length) try { cache.putAll(put, KEPT_SECONDS); } catch (e) { /* the cache is full or busy: the Sheet is read next time */ }
+  time_('keep for next time (' + kept.join(', ') + ')', t);
+}
+
+/** What is kept of a tab: the Parts tab as the parts list with its version and alternative numbers; other tabs whole. */
+function packKept_(name, rows) {
+  if (name === 'Parts') return {
+    rows: rows.map(p => [String(p.Family), String(p.Name), String(p.ExactCodes || ''), String(p.CountsAs || ''), isTrue_(p.SafetyCritical) ? 1 : 0]),
+    version: partsVersion_(rows), aliases: aliasMap_(rows)
+  };
+  const head = Object.keys(rows[0] || {});
+  return { head: head, rows: rows.map(r => head.map(k => (r[k] instanceof Date ? { d: r[k].getTime() } : r[k]))) };
+}
+
+/** Fresh row objects from a kept copy, dates as dates again. */
+function unpackKept_(name, kept) {
+  if (name === 'Parts') {
+    const list = kept.rows.map(r => ({ Family: r[0], Name: r[1], ExactCodes: r[2], CountsAs: r[3], SafetyCritical: r[4] === 1 }));
+    list.version = kept.version;
+    list.aliases = kept.aliases;
+    return list;
   }
-  const kept = CACHE_.parts;
-  const list = kept.rows.map(r => ({ Family: r[0], Name: r[1], ExactCodes: r[2], CountsAs: r[3], SafetyCritical: r[4] === 1 }));
-  list.version = kept.version;
-  list.aliases = kept.aliases;
-  return list;
+  return kept.rows.map(r => {
+    const o = {};
+    kept.head.forEach((k, j) => { const v = r[j]; o[k] = v && typeof v === 'object' ? new Date(v.d) : v; });
+    return o;
+  });
 }
 
 function isTrue_(v) {
@@ -1479,7 +1546,7 @@ function settings_() {
   const out = {};
   SETTINGS_DEFAULTS.forEach(d => { out[d[0]] = d[1]; });
   let rows = [];
-  try { rows = readTable_('Settings'); } catch (e) { /* tab not set up yet: defaults */ }
+  try { rows = kept_('Settings'); } catch (e) { /* tab not set up yet: defaults */ }
   rows.forEach(r => { const k = String(r.Setting || '').trim(); if (k && r.Value !== '' && r.Value !== null) out[k] = r.Value; });
   return out;
 }

@@ -667,10 +667,11 @@
     const owSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('OnItsWay');
     const lastWay = rows('OnItsWay').slice(-1)[0];
     const otherFingers = stockOf(otherSite.SiteID, 'P019E7597X');
-    owSheet.getRange(lastWay._row, col_('OnItsWay', 'Posted')).setValue(new Date(Date.now() - 6 * 86400000));
+    const typeIn = (range, v) => { range.setValue(v); onEdit({ range: range }); };   // someone types in the Sheet (onEdit runs)
+    typeIn(owSheet.getRange(lastWay._row, col_('OnItsWay', 'Posted')), new Date(Date.now() - 6 * 86400000));
     let boot = call({ action: 'bootstrap', site: otherSite.Token });
     check('a part posted 6 days ago is still on its way', boot.onItsWay.length === 1 && boot.onItsWay[0].family === 'P019E7597X' && stockOf(otherSite.SiteID, 'P019E7597X') === otherFingers, boot.onItsWay);
-    owSheet.getRange(lastWay._row, col_('OnItsWay', 'Posted')).setValue(new Date(Date.now() - 8 * 86400000));
+    typeIn(owSheet.getRange(lastWay._row, col_('OnItsWay', 'Posted')), new Date(Date.now() - 8 * 86400000));
     boot = call({ action: 'bootstrap', site: otherSite.Token });
     check('after 7 days (OnItsWayDays) it is taken as arrived, once', boot.onItsWay.length === 0 && stockOf(otherSite.SiteID, 'P019E7597X') === otherFingers + 1 &&
       rows('Movements').filter(m => m.Device === 'On its way' && /not booked in after 7 days/.test(m.Note)).length === 1 && rows('OnItsWay').slice(-1)[0].Status === 'Taken as arrived');
@@ -795,7 +796,7 @@
 
     // ---- Recount prompts (engineers): recount due, stock below zero ----
     const sitesTab = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Sites');
-    const setLastCount = (s, v) => sitesTab.getRange(s._row, col_('Sites', 'LastCount')).setValue(v);
+    const setLastCount = (s, v) => typeIn(sitesTab.getRange(s._row, col_('Sites', 'LastCount')), v);
     const here = rows('Sites').find(s => s.Token === site.Token);
     // Earlier checks left a part below zero here: set it aside for these checks, and put it back after
     const belowHere = Object.entries(stockBySite_(here.SiteID)).filter(([, q]) => q < 0);
@@ -1084,14 +1085,15 @@
     testDailyKitReport();
     check('test email always sends, marked TEST', mail.length === 1 && /^\[TEST\]/.test(mail[0].subject) && /Demo Graphics/.test(mail[0].htmlBody));
     installDailyReport(); installDailyReport();
-    check('daily email trigger installed once at 18:00', window.__gas.triggers.length === 1 && window.__gas.triggers[0].hour === 18 && window.__gas.triggers[0].fn === 'sendDailyKitReport');
+    const dailyTriggers = () => window.__gas.triggers.filter(t => t.fn === 'sendDailyKitReport');
+    check('daily email trigger installed once at 18:00', dailyTriggers().length === 1 && dailyTriggers()[0].hour === 18);
     const hourCell = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Settings').getRange(rows('Settings').find(r => r.Setting === 'ReportHour')._row, 2);
     hourCell.setValue(new Date(1899, 11, 30, 20, 0)); installDailyReport();
-    check('ReportHour typed as 20:00 (a Sheets time) gives 20', window.__gas.triggers.length === 1 && window.__gas.triggers[0].hour === 20, window.__gas.triggers[0] && window.__gas.triggers[0].hour);
+    check('ReportHour typed as 20:00 (a Sheets time) gives 20', dailyTriggers().length === 1 && dailyTriggers()[0].hour === 20, dailyTriggers().map(t => t.hour));
     check('ReportHour read as 19:58:45 (old London offset), "20:00", 20 or junk', reportHour_(new Date(1899, 11, 30, 19, 58, 45)) === 20 && reportHour_('20:00') === 20 && reportHour_(20) === 20 && reportHour_('x') === 18 && reportHour_(0) === 0);
     hourCell.setValue(18);
     removeDailyReport();
-    check('daily email can be turned off', window.__gas.triggers.length === 0);
+    check('daily email can be turned off, leaving the other trigger', dailyTriggers().length === 0 && window.__gas.triggers.some(t => t.fn === 'onSheetChange'));
 
     // Find a part: by code and by name
     $('partQuery').value = '059K6158'; $('partQuery').dispatchEvent(new Event('input'));
@@ -1505,7 +1507,7 @@
       sh.getDataRange = function () { tabReads[sh.getName()] = (tabReads[sh.getName()] || 0) + 1; return real.apply(this, arguments); }; });
     call({ action: 'bootstrap', site: cacheSite.Token, session: call({ action: 'login', site: cacheSite.Token, pin: '1111' }).session });
     realSheets.forEach(sh => { sh.getDataRange = sh._real[0]; delete sh._real; });
-    check('a site load reads the Parts, Settings and Sites tabs once each', tabReads.Parts === 1 && tabReads.Settings === 1 && tabReads.Sites === 1, tabReads);
+    check('a site load reads the Parts, Settings and Sites tabs at most once each', tabReads.Parts <= 1 && tabReads.Settings <= 1 && tabReads.Sites <= 1, tabReads);
     check('nothing is kept between requests', CACHE_ === null);
     CACHE_ = {};
     const keptSites = readTable_('Sites');
@@ -1539,7 +1541,7 @@
     const pcAlias = pcLoad(), pcTimed = call({ action: 'bootstrap', site: cacheSite.Token, timing: true });
     SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Movements').deleteRow(rows('Movements').find(m => m.MovementID === 'kept-alias')._row);
     check('the kept list carries the alternative numbers: stock booked under one shows as its part', pcAlias.reads === 0 && pcAlias.b.stock.some(l => l.family === 'P676K9356X') && !pcAlias.b.stock.some(l => l.family === 'P677K0760X'), pcAlias.b.stock.filter(l => /P67[67]K/.test(l.family)));
-    check('timing: true lists where the time went, and only then', pcTimed.timing && pcTimed.timing.total >= 0 && pcTimed.timing.steps.some(st => st[0] === 'parts list from the kept copy') && !pcTimed.timing.steps.some(st => /^read Parts|parts version|alternative numbers/.test(st[0])) && !pcAlias.b.timing, pcTimed.timing);
+    check('timing: true lists where the time went, and only then', pcTimed.timing && pcTimed.timing.total >= 0 && pcTimed.timing.steps.some(st => /^kept copies from the cache \(.*Parts/.test(st[0])) && !pcTimed.timing.steps.some(st => /^read Parts|parts version|alternative numbers/.test(st[0])) && !pcAlias.b.timing, pcTimed.timing);
     check('the dashboard (read from the Sheet) gives the same parts version', call({ action: 'admin', session: pcSess }).partsVersion === pc2.b.partsVersion);
     pcSheet.getRange(pcPart._row, pcName).setValue('Feed Roll Typed In Sheet');   // someone types in the Parts tab
     onEdit({ range: pcSheet.getRange(pcPart._row, pcName) });
@@ -1552,9 +1554,10 @@
     check('a change the trigger misses shows once the admin dashboard loads', pcNameOf(pc4, 'P059K6158X') === 'Feed Roll Typed In Sheet' && pcNameOf(pc5, 'P059K6158X') === 'Feed Roll Unseen Edit' && pc5.reads === 0, [pcNameOf(pc4, 'P059K6158X'), pcNameOf(pc5, 'P059K6158X'), pc5.reads]);
     appendObjects_('Parts', [{ Family: 'P506K0001X', Name: 'Kept List Test Part', ExactCodes: '', Reviewed: true, AddedBy: 'T' }]);
     const pc6 = pcLoad();
-    pcSheet.deleteRow(rows('Parts').find(p => p.Family === 'P506K0001X')._row);   // a deleted row: onEdit doesn't see it
+    pcSheet.deleteRow(rows('Parts').find(p => p.Family === 'P506K0001X')._row);   // a deleted row: onEdit doesn't see it, onSheetChange does
+    onSheetChange({ changeType: 'REMOVE_ROW' });
     const pc7 = pcLoad();
-    check('parts the app adds show at once, and so does a deleted row', pcNameOf(pc6, 'P506K0001X') === 'Kept List Test Part' && !pcNameOf(pc7, 'P506K0001X') && pc7.reads === 1, [pcNameOf(pc6, 'P506K0001X'), pcNameOf(pc7, 'P506K0001X'), pc7.reads]);
+    check('parts the app adds show at once, and so does a deleted row (onSheetChange)', pcNameOf(pc6, 'P506K0001X') === 'Kept List Test Part' && !pcNameOf(pc7, 'P506K0001X') && pc7.reads === 1, [pcNameOf(pc6, 'P506K0001X'), pcNameOf(pc7, 'P506K0001X'), pc7.reads]);
     // Rows moved without the number of rows changing (e.g. a sort): the kept copy doesn't notice, but writes still find the right row
     const pcA = pcSheet.data.findIndex(r => r[pcFam] === 'P059K6158X'), pcB = pcA + 1, pcOther = pcSheet.data[pcB][pcFam], pcOtherName = pcSheet.data[pcB][pcName - 1];
     [pcSheet.data[pcA], pcSheet.data[pcB]] = [pcSheet.data[pcB], pcSheet.data[pcA]];
@@ -1565,6 +1568,54 @@
     check('a part renamed in the app shows on the next site load', pcNameOf(pcLoad(), 'P059K6158X') === 'Feed Roll Moved Row');
     [pcSheet.data[pcA], pcSheet.data[pcB]] = [pcSheet.data[pcB], pcSheet.data[pcA]];
     call({ action: 'reviewPart', session: pcSess, family: 'P059K6158X', name: pcPart.Name });
+
+    // ---- The small tabs kept too: Sites, Settings, Printers, OnItsWay, Kits, VanKit ----
+    const ssx2 = SpreadsheetApp.getActiveSpreadsheet();
+    const smallTabs = ['Sites', 'Settings', 'Printers', 'OnItsWay', 'Kits', 'VanKit', 'Parts'];
+    const smallLoad = (req) => {
+      const n = {}, real = {};
+      smallTabs.forEach(t => { const sh = ssx2.getSheetByName(t); real[t] = sh.getDataRange; sh.getDataRange = function () { n[t] = (n[t] || 0) + 1; return real[t].apply(this, arguments); }; });
+      try { return { b: call(req), reads: n }; } finally { smallTabs.forEach(t => { ssx2.getSheetByName(t).getDataRange = real[t]; }); }
+    };
+    const engSess = call({ action: 'login', site: cacheSite.Token, pin: '1111' }).session;
+    const bootReq = { action: 'bootstrap', site: cacheSite.Token, session: engSess };
+    smallLoad(bootReq);
+    const sm1 = smallLoad(bootReq);
+    check('a signed-in site load reads none of the kept tabs from the Sheet the second time', Object.keys(sm1.reads).length === 0 && sm1.b.site.name === cacheSite.Name, sm1.reads);
+    check('setup installs the trigger that sees inserted and deleted rows, once', (setupSheets_(), setupSheets_(), ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'onSheetChange').length === 1));
+    smallLoad(bootReq);
+    // A site renamed in the Sheet (onEdit), the recount setting changed (onEdit), a machine added in the app
+    const siteSheet = ssx2.getSheetByName('Sites'), siteRow = rows('Sites').find(x => x.SiteID === cacheSite.SiteID)._row;
+    siteSheet.getRange(siteRow, col_('Sites', 'Name')).setValue('Renamed In The Sheet');
+    onEdit({ range: siteSheet.getRange(siteRow, col_('Sites', 'Name')) });
+    const recRow = rows('Settings').find(x => x.Setting === 'RecountDays');
+    const setSheet = ssx2.getSheetByName('Settings'), oldRecount = recRow.Value;
+    setSheet.getRange(recRow._row, col_('Settings', 'Value')).setValue(45);
+    onEdit({ range: setSheet.getRange(recRow._row, col_('Settings', 'Value')) });
+    const admSm = call({ action: 'login', site: 'admin', pin: '9999' }).session;
+    call({ action: 'machineAdd', session: admSm, siteId: cacheSite.SiteID, model: 'Kept Test Model', serial: 'KEPT-1' });
+    const sm2 = smallLoad(bootReq);
+    check('edits in the Sheet and machines added in the app show on the next site load', sm2.b.site.name === 'Renamed In The Sheet' && sm2.b.recountDays === 45 && sm2.b.printers.includes('KEPT TEST MODEL'), [sm2.b.site.name, sm2.b.recountDays, sm2.b.printers]);
+    // Rows moved in the Sites tab without the kept copy knowing: a stock count still marks the right site counted
+    const sm3 = smallLoad(bootReq);
+    const sData = siteSheet.data, sIdCol = col_('Sites', 'SiteID') - 1;
+    const sA = sData.findIndex(r => r[sIdCol] === cacheSite.SiteID), sB = sA === 1 ? 2 : 1;
+    const smOtherSite = sData[sB][sIdCol], smOtherCount = sData[sB][col_('Sites', 'LastCount') - 1];
+    [sData[sA], sData[sB]] = [sData[sB], sData[sA]];
+    const countRes = call({ action: 'submit', site: cacheSite.Token, session: engSess, batchId: 'kept-count-1', type: 'COUNT', items: [], zero: [] });
+    const sitesNow = rows('Sites');
+    check('with Sites rows moved, a count marks the right site counted (the row is found again)', sm3.reads.Sites === undefined && countRes.ok && sitesNow.find(x => x.SiteID === cacheSite.SiteID).LastCount instanceof Date &&
+      String(sitesNow.find(x => x.SiteID === smOtherSite).LastCount) === String(smOtherCount), [countRes.ok, smOtherSite]);
+    [sData[sA], sData[sB]] = [sData[sB], sData[sA]];
+    onSheetChange({ changeType: 'OTHER' });
+    // Put things back
+    siteSheet.getRange(rows('Sites').find(x => x.SiteID === cacheSite.SiteID)._row, col_('Sites', 'Name')).setValue(cacheSite.Name);
+    setSheet.getRange(recRow._row, col_('Settings', 'Value')).setValue(oldRecount);
+    const keptMachine = rows('Printers').find(x => x.Serial === 'KEPT-1');
+    call({ action: 'machineRemove', session: admSm, row: keptMachine._row, model: keptMachine.Model, serial: 'KEPT-1' });
+    keptChangedAll_();
+    const sm4 = smallLoad(bootReq);
+    check('dates survive the kept copy (last count, parts on their way)', smallLoad(bootReq).b.site.lastCount === sm4.b.site.lastCount && /^\d{4}-/.test(sm4.b.site.lastCount), sm4.b.site.lastCount);
 
     const admSess = call({ action: 'login', site: 'admin', pin: '9999' }).session;
     const admFull = call({ action: 'admin', session: admSess });

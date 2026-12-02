@@ -16,9 +16,18 @@ function onOpen() {
     .addToUi();
 }
 
-/** Runs by itself when someone edits the Sheet. An edit on the Parts tab makes the app read the parts list again. */
+/** Runs by itself when someone edits the Sheet: the app reads that tab again if it keeps a copy (KEPT_TABS, Code.gs). */
 function onEdit(e) {
-  try { if (e && e.range && e.range.getSheet().getName() === 'Parts') partsChanged_(); } catch (err) { /* never get in the way of editing */ }
+  try { if (e && e.range) keptChanged_(e.range.getSheet().getName()); } catch (err) { /* never get in the way of editing */ }
+}
+
+/**
+ * Runs when rows or columns are inserted or deleted anywhere in the Sheet (an installable trigger: Set up sheets
+ * installs it). Row numbers may have moved, so the app reads every tab it keeps again.
+ */
+function onSheetChange(e) {
+  if (e && (e.changeType === 'EDIT' || e.changeType === 'FORMAT')) return;   // edits: onEdit, which knows the tab
+  keptChangedAll_();
 }
 
 /** Creates any missing tabs with their headers. Safe to run again. */
@@ -205,7 +214,7 @@ function importParts() {
     }
     plan.rename.forEach(r => sh.getRange(r.row, nameCol).setValue(r.to));
     plan.flag.forEach(r => sh.getRange(r.row, sccCol).setValue(true));
-    partsChanged_();
+    keptChanged_('Parts');
     appendObjects_('Parts', plan.add.map(p => ({ Family: p.family, Name: p.name, ExactCodes: p.exact, CountsAs: p.countsAs, SafetyCritical: p.scc ? true : undefined, Reviewed: true, AddedBy: IMPORT_BY, AddedAt: now })));
     logImportPlan_(plan);
     console.log(plan.add.length + ' part(s) added, ' + plan.rename.length + ' renamed, ' + plan.flag.length + ' existing marked safety critical. You can delete the import tab now.');
@@ -382,7 +391,7 @@ function archiveBook_() {
   const url = row ? String(row.Value || '').trim() : '';
   if (url) return SpreadsheetApp.openByUrl(url);
   const book = SpreadsheetApp.create(spreadsheet_().getName() + ' - archive');
-  if (row) sheet_('Settings').getRange(row._row, col_('Settings', 'Value')).setValue(book.getUrl());
+  if (row) setCell_('Settings', row._row, 'Value', book.getUrl());
   else appendObjects_('Settings', [{ Setting: 'ArchiveSheet', Value: book.getUrl(), Notes: 'The archive spreadsheet.' }]);
   return book;
 }
@@ -421,6 +430,14 @@ function setupSheets_() {
   addSmallKits_();
   addNameLookups_();
   protectMovements_();
+  installChangeTrigger_();
+  keptChangedAll_();   // columns may have been added
+}
+
+/** Installs onSheetChange (once): inserted or deleted rows aren't seen by onEdit. */
+function installChangeTrigger_() {
+  if (ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'onSheetChange')) return;
+  ScriptApp.newTrigger('onSheetChange').forSpreadsheet(spreadsheet_()).onChange().create();
 }
 
 /** Column number to letters: 1 -> A, 27 -> AA. */

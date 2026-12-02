@@ -133,7 +133,8 @@
     deleteTrigger: t => { triggers.splice(triggers.indexOf(t), 1); },
     newTrigger: fn => {
       const t = { fn, getHandlerFunction: () => fn };
-      const b = { timeBased: () => b, everyDays: n => { t.days = n; return b; }, atHour: h => { t.hour = h; return b; }, create: () => { triggers.push(t); return t; } };
+      const b = { timeBased: () => b, everyDays: n => { t.days = n; return b; }, atHour: h => { t.hour = h; return b; },
+        forSpreadsheet: () => b, onChange: () => { t.change = true; return b; }, create: () => { triggers.push(t); return t; } };
       return b;
     }
   };
