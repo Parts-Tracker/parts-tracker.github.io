@@ -258,6 +258,15 @@
     check('empty van: kit lists the parts below minimum', await waitFor(() => $('vanKitList').children.length === 2), $('vanKitStatus').textContent);
     check('order quantity tops up to maximum', /Order 4/.test($('vanKitList').textContent) && /Order 2/.test($('vanKitList').textContent), $('vanKitList').textContent);
 
+    // Cancel goes back where the scan started: My van, not the site
+    document.querySelector('[data-van-mode=BOOK_IN]').click();
+    await waitFor(() => visible('view-scan'));
+    A.handleCode('P059K6158X', 'barcode');
+    const realConfirm = window.confirm;
+    window.confirm = () => true;   // "Discard the parts scanned so far?"
+    try { $('scanCancel').click(); } finally { window.confirm = realConfirm; }
+    check('cancelling a van scan goes back to My van, with nothing recorded', await waitFor(() => visible('view-van')) && A.state.basket.length === 0 && A.state.where === 'van');
+
     document.querySelector('[data-van-mode=BOOK_IN]').click();
     check('van book-in screen', await waitFor(() => visible('view-scan') && $('scanTitle').textContent === 'Book in to my van'));
     A.handleCode('FFB059K61580', 'barcode'); A.handleCode('P059K6158X', 'barcode'); A.handleCode('P059K6158X', 'barcode');

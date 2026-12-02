@@ -2496,7 +2496,7 @@
     $('searchBtn').addEventListener('click', () => openSearch(''));
     $('scanCancel').addEventListener('click', () => {
       if (state.basket.length && !confirm('Discard the parts scanned so far?')) return;
-      state.basket = []; show('view-home');
+      state.basket = []; goHome();   // back where the scan started: the site or My van
     });
     $('scanNext').addEventListener('click', openReview);
     $('reviewBack').addEventListener('click', () => { show('view-scan'); startCamera(); });
