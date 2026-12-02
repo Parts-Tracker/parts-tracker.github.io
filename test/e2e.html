@@ -1452,6 +1452,8 @@
     const iconSize = async src => { const r = await fetch(src); if (!r.ok) return null; const b = await createImageBitmap(await r.blob()); return b.width + 'x' + b.height; };
     const touchLink = new DOMParser().parseFromString(await (await fetch('../web/index.html')).text(), 'text/html').querySelector('link[rel=apple-touch-icon]');
     check('the page has an iPhone home-screen icon, 180 by 180', touchLink && await iconSize('../web/' + touchLink.getAttribute('href')) === '180x180');
+    const touchTitle = touchLink.ownerDocument.querySelector('meta[name=apple-mobile-web-app-title]');
+    check('the home-screen name is Parts Tracker, on iPhone and Android', touchTitle && touchTitle.getAttribute('content') === 'Parts Tracker' && manifest.short_name === 'Parts Tracker' && manifest.name === 'Parts Tracker');
     const pngIcons = await Promise.all((manifest.icons || []).filter(i => i.type === 'image/png').map(async i => [i.sizes, await iconSize('../web/' + i.src)]));
     check('Android gets 192 and 512 PNG icons of the sizes listed', pngIcons.length === 2 && pngIcons.every(([want, got]) => want === got), pngIcons);
 

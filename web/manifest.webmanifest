@@ -1,6 +1,6 @@
 {
   "name": "Parts Tracker",
-  "short_name": "Parts",
+  "short_name": "Parts Tracker",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#EBEBEB",
