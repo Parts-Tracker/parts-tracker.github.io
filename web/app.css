@@ -168,6 +168,8 @@ input[type=range], input[type=checkbox] { accent-color: var(--accent); }
 .sheet .buttons { display: grid; gap: 8px; margin-top: 14px; }
 .pick { width: 100%; justify-content: space-between; text-align: left; margin-top: 8px; }
 .pick .item-sub { display: block; }
+/* "+5 more" machines: tapped to list them all (a bigger tap area than it looks, without moving the text) */
+.fits-more { color: var(--accent-strong); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; padding: 8px 6px; margin: -8px -6px; cursor: pointer; }
 .pin-display { font-size: 2rem; letter-spacing: 0.5em; text-align: center; min-height: 48px; font-family: var(--font-mono); }
 .keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
 .keypad button { font-size: 1.4rem; min-height: 56px; }

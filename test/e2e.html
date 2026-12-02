@@ -1707,7 +1707,20 @@
     const inVan = A.searchParts('zeta test').map(p => p.family);
     check('search lists parts for the site\'s machines first, then unlabelled, then other machines', atEc.join() === 'P900K0002X,P900K0003X,P900K0001X' && atPc.join() === 'P900K0001X,P900K0003X,P900K0002X', [atEc, atPc]);
     check('in the van, search keeps the list order', inVan.join() === 'P900K0001X,P900K0002X,P900K0003X', inVan);
-    ['P900K0001X', 'P900K0002X', 'P900K0003X'].forEach(f => A.state.parts.delete(f));
+    // Four machines are listed in full; past four, "+N more" lists the rest when tapped, without picking the part
+    A.state.parts.set('P900K0004X', { family: 'P900K0004X', name: 'Zeta Four Roll', machines: ['PC2', 'PC', 'EC2', 'SC2'], codes: '', countsAs: '' });
+    A.state.where = 'site'; A.state.data = Object.assign({}, keepData, { printers: ['EC1100'] });
+    A.openSearch('zeta');
+    const zetaPick = f => [...$('sheetBody').querySelectorAll('.pick')].find(b => b.textContent.includes(f));
+    check('four machines are all listed, with nothing to expand', zetaPick('P900K0004X').querySelector('.item-sub').textContent === 'P900K0004X · fits PC2, PC, EC2, SC2' &&
+      !zetaPick('P900K0004X').querySelector('.fits-more'), zetaPick('P900K0004X').querySelector('.item-sub').textContent);
+    const zetaBasket = A.state.basket.length, zetaView = A.state.view;
+    zetaPick('P900K0002X').querySelector('.fits-more').click();
+    check('tapping "+2 more" lists every machine and leaves the search open, nothing picked',
+      zetaPick('P900K0002X').querySelector('.item-sub').textContent === 'P900K0002X · fits EC, EC2, SC2, SC, E1136' && !$('sheet').classList.contains('hidden') &&
+      $('sheetTitle').textContent === 'Search parts' && A.state.basket.length === zetaBasket && A.state.view === zetaView, zetaPick('P900K0002X').querySelector('.item-sub').textContent);
+    $('sheetBackdrop').click();
+    ['P900K0001X', 'P900K0002X', 'P900K0003X', 'P900K0004X'].forEach(f => A.state.parts.delete(f));
     A.state.where = keepWhere; A.state.data = keepData;
     check('imported parts reach the phone, the alternate counting as its main part', (bootAfter.parts || []).some(p => p[0] === 'P806E2754X' && p[3] === 'P006E7927X'), (bootAfter.parts || []).filter(p => /P806E2754X/.test(p[0])));
   } catch (e) {

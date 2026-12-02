@@ -902,17 +902,24 @@
     return list.map((p, i) => ({ p, i, k: [extra ? extra(p) : 0, fitRank(p, codes), p.name.toLowerCase().startsWith(first) ? 0 : 1] }))
       .sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.k[2] - b.k[2] || a.i - b.i).map(x => x.p);
   }
-  /** What a part fits, for under its name in search results: "fits E1136, PC2, PC +7 more", this site's machines first. */
-  function fitsText(p) {
-    const ms = p.machines || [];
-    if (!ms.length) return '';
-    const here = siteMachineCodes(), first = ms.filter(m => here.has(m)).concat(ms.filter(m => !here.has(m)));
-    return 'fits ' + first.slice(0, 3).join(', ') + (first.length > 3 ? ' +' + (first.length - 3) + ' more' : '');
-  }
-  /** The grey line under a part's name in a list to pick from: its number, and what it fits. */
+  /**
+   * The grey line under a part's name in a list to pick from: its number, and what it fits, this site's machines first
+   * ("fits E1136, PC2, PC +7 more"). Up to four machines are listed. Past that, tapping "+N more" lists them all; it never
+   * picks the part (the line is inside the part's button).
+   */
   function partSub(p, tag) {
-    const fits = fitsText(p);
-    return el(tag || 'span', { class: 'item-sub' }, el('span', { class: 'mono' }, p.family), fits ? el('span', { class: 'fits' }, ' · ' + fits) : null);
+    const line = el(tag || 'span', { class: 'item-sub' }, el('span', { class: 'mono' }, p.family));
+    const all = p.machines || [], here = siteMachineCodes();
+    if (!all.length) return line;
+    const ms = all.filter(m => here.has(m)).concat(all.filter(m => !here.has(m)));
+    const fits = el('span', { class: 'fits' }, ' · fits ' + (ms.length > 4 ? ms.slice(0, 3) : ms).join(', '));
+    if (ms.length > 4) {
+      const expand = e => { e.preventDefault(); e.stopPropagation(); fits.textContent = ' · fits ' + ms.join(', '); };
+      fits.append(' ', el('span', { class: 'fits-more', role: 'button', tabindex: '0', 'aria-label': 'Show all ' + ms.length + ' machines',
+        onclick: expand, onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') expand(e); } }, '+' + (ms.length - 3) + ' more'));
+    }
+    line.append(fits);
+    return line;
   }
   /** Search words match the name or the machines: "pinch roll sc2". */
   const nameMatches = (p, words) => { const text = (p.name + ' ' + (p.machines || []).join(' ')).toLowerCase(); return words.every(w => text.includes(w)); };
