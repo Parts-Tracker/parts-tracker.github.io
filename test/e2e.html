@@ -1448,6 +1448,12 @@
     check('the ?van link opens My van straight away, with the site still there behind it', await waitFor(() => visible('view-van')) && !document.querySelector('#whereSwitch [data-where=site]').disabled);
     const manifest = await (await fetch('../web/manifest.webmanifest')).json();
     check('the home-screen icon has a My van shortcut', (manifest.shortcuts || []).some(s => s.url === './?van' && s.name === 'My van'));
+    // iPhones use only a square PNG (apple-touch-icon) and round its corners; without one they show a grey letter tile
+    const iconSize = async src => { const r = await fetch(src); if (!r.ok) return null; const b = await createImageBitmap(await r.blob()); return b.width + 'x' + b.height; };
+    const touchLink = new DOMParser().parseFromString(await (await fetch('../web/index.html')).text(), 'text/html').querySelector('link[rel=apple-touch-icon]');
+    check('the page has an iPhone home-screen icon, 180 by 180', touchLink && await iconSize('../web/' + touchLink.getAttribute('href')) === '180x180');
+    const pngIcons = await Promise.all((manifest.icons || []).filter(i => i.type === 'image/png').map(async i => [i.sizes, await iconSize('../web/' + i.src)]));
+    check('Android gets 192 and 512 PNG icons of the sizes listed', pngIcons.length === 2 && pngIcons.every(([want, got]) => want === got), pngIcons);
 
     // Easter egg: everything falls off My van, then it is all put back exactly as it was
     window.PT_EGG_SPEED = 0.02;

@@ -2,7 +2,7 @@
    App files are fetched fresh when there is signal (falling back to the saved copy offline or after 4 s),
    so updates reach phones straight away; the third-party libraries are versioned and served from the copy. */
 const CACHE = 'pt-v67';
-const APP_FILES = ['./', 'index.html', 'app.css', 'config.js', 'codes.js', 'scanner.js', 'outbox.js', 'app.js', 'icon.svg', 'manifest.webmanifest'];
+const APP_FILES = ['./', 'index.html', 'app.css', 'config.js', 'codes.js', 'scanner.js', 'outbox.js', 'app.js', 'icon.svg', 'apple-touch-icon.png', 'manifest.webmanifest'];
 importScripts('outbox.js');
 const LIBS = [
   'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js',
