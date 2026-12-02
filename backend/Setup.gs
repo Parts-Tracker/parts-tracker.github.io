@@ -16,6 +16,11 @@ function onOpen() {
     .addToUi();
 }
 
+/** Runs by itself when someone edits the Sheet. An edit on the Parts tab makes the app read the parts list again. */
+function onEdit(e) {
+  try { if (e && e.range && e.range.getSheet().getName() === 'Parts') partsChanged_(); } catch (err) { /* never get in the way of editing */ }
+}
+
 /** Creates any missing tabs with their headers. Safe to run again. */
 function menuSetup() {
   setupSheets_();
@@ -200,6 +205,7 @@ function importParts() {
     }
     plan.rename.forEach(r => sh.getRange(r.row, nameCol).setValue(r.to));
     plan.flag.forEach(r => sh.getRange(r.row, sccCol).setValue(true));
+    partsChanged_();
     appendObjects_('Parts', plan.add.map(p => ({ Family: p.family, Name: p.name, ExactCodes: p.exact, CountsAs: p.countsAs, SafetyCritical: p.scc ? true : undefined, Reviewed: true, AddedBy: IMPORT_BY, AddedAt: now })));
     logImportPlan_(plan);
     console.log(plan.add.length + ' part(s) added, ' + plan.rename.length + ' renamed, ' + plan.flag.length + ' existing marked safety critical. You can delete the import tab now.');

@@ -1522,6 +1522,45 @@
     check('within a request a tab is read once, and the app\'s own writes show at once', stale === realName && patched.Address === 'Written by the app' && patched.Name === realName, [stale, patched.Address]);
     check('taking the lock reads the Sheet afresh', afterLock === 'Typed in the Sheet', afterLock);
 
+    // ---- The parts list kept between requests (parts_, Code.gs) ----
+    const pcSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Parts'), pcName = col_('Parts', 'Name'), pcFam = col_('Parts', 'Part Number') - 1;
+    const pcLoad = () => {
+      let n = 0;
+      const real = pcSheet.getDataRange;
+      pcSheet.getDataRange = function () { n++; return real.apply(this, arguments); };
+      try { return { b: call({ action: 'bootstrap', site: cacheSite.Token }), reads: n }; } finally { pcSheet.getDataRange = real; }
+    };
+    const pcNameOf = (load, f) => ((load.b.parts || []).find(p => p[0] === f) || [])[1];
+    const pcSess = call({ action: 'login', site: 'admin', pin: '9999' }).session;
+    const pcPart = rows('Parts').find(p => p.Family === 'P059K6158X');
+    const pc1 = pcLoad(), pc2 = pcLoad();
+    check('the next site load uses the kept parts list: same list, same version, Parts tab not read', pc2.reads === 0 && pc2.b.partsVersion === pc1.b.partsVersion && JSON.stringify(pc2.b.parts) === JSON.stringify(pc1.b.parts), [pc1.reads, pc2.reads]);
+    check('the dashboard (read from the Sheet) gives the same parts version', call({ action: 'admin', session: pcSess }).partsVersion === pc2.b.partsVersion);
+    pcSheet.getRange(pcPart._row, pcName).setValue('Feed Roll Typed In Sheet');   // someone types in the Parts tab
+    onEdit({ range: pcSheet.getRange(pcPart._row, pcName) });
+    const pc3 = pcLoad();
+    check('an edit in the Parts tab shows on the next site load', pc3.reads === 1 && pcNameOf(pc3, 'P059K6158X') === 'Feed Roll Typed In Sheet', [pc3.reads, pcNameOf(pc3, 'P059K6158X')]);
+    pcSheet.getRange(pcPart._row, pcName).setValue('Feed Roll Unseen Edit');   // a change onEdit doesn't see (e.g. another script)
+    const pc4 = pcLoad();
+    call({ action: 'admin', session: pcSess });
+    const pc5 = pcLoad();
+    check('a change the trigger misses shows once the admin dashboard loads', pcNameOf(pc4, 'P059K6158X') === 'Feed Roll Typed In Sheet' && pcNameOf(pc5, 'P059K6158X') === 'Feed Roll Unseen Edit' && pc5.reads === 0, [pcNameOf(pc4, 'P059K6158X'), pcNameOf(pc5, 'P059K6158X'), pc5.reads]);
+    appendObjects_('Parts', [{ Family: 'P506K0001X', Name: 'Kept List Test Part', ExactCodes: '', Reviewed: true, AddedBy: 'T' }]);
+    const pc6 = pcLoad();
+    pcSheet.deleteRow(rows('Parts').find(p => p.Family === 'P506K0001X')._row);   // a deleted row: onEdit doesn't see it
+    const pc7 = pcLoad();
+    check('parts the app adds show at once, and so does a deleted row', pcNameOf(pc6, 'P506K0001X') === 'Kept List Test Part' && !pcNameOf(pc7, 'P506K0001X') && pc7.reads === 1, [pcNameOf(pc6, 'P506K0001X'), pcNameOf(pc7, 'P506K0001X'), pc7.reads]);
+    // Rows moved without the number of rows changing (e.g. a sort): the kept copy doesn't notice, but writes still find the right row
+    const pcA = pcSheet.data.findIndex(r => r[pcFam] === 'P059K6158X'), pcB = pcA + 1, pcOther = pcSheet.data[pcB][pcFam], pcOtherName = pcSheet.data[pcB][pcName - 1];
+    [pcSheet.data[pcA], pcSheet.data[pcB]] = [pcSheet.data[pcB], pcSheet.data[pcA]];
+    const pc8 = pcLoad();
+    call({ action: 'reviewPart', session: pcSess, family: 'P059K6158X', name: 'Feed Roll Moved Row' });
+    const pcAfter = rows('Parts');
+    check('with rows moved, the app writes to the right part (writes read the Parts tab, never the kept copy)', pc8.reads === 0 && pcAfter.find(p => p.Family === 'P059K6158X').Name === 'Feed Roll Moved Row' && pcAfter.find(p => p.Family === pcOther).Name === pcOtherName, [pc8.reads, pcOther]);
+    check('a part renamed in the app shows on the next site load', pcNameOf(pcLoad(), 'P059K6158X') === 'Feed Roll Moved Row');
+    [pcSheet.data[pcA], pcSheet.data[pcB]] = [pcSheet.data[pcB], pcSheet.data[pcA]];
+    call({ action: 'reviewPart', session: pcSess, family: 'P059K6158X', name: pcPart.Name });
+
     const admSess = call({ action: 'login', site: 'admin', pin: '9999' }).session;
     const admFull = call({ action: 'admin', session: admSess });
     const admSame = call({ action: 'admin', session: admSess, partsVersion: admFull.partsVersion });

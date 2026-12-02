@@ -20,6 +20,7 @@
       return out;
     }
     getValue() { return this.getValues()[0][0]; }
+    getSheet() { return this.sheet; }
     setValues(values) {
       values.forEach((line, r) => line.forEach((v, c) => this.sheet.set(this.row + r, this.col + c, v)));
       return this;
@@ -138,7 +139,11 @@
   };
 
   const cache = {};
-  window.CacheService = { getScriptCache: () => ({ get: k => cache[k] || null, put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; } }) };
+  window.CacheService = { getScriptCache: () => ({
+    get: k => cache[k] || null, put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; },
+    getAll: ks => { const o = {}; ks.forEach(k => { if (k in cache) o[k] = cache[k]; }); return o; },
+    putAll: o => { Object.assign(cache, o); }
+  }) };
   window.LockService = { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) };
   const props = {};
   window.PropertiesService = { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) };

@@ -117,7 +117,7 @@ const ACTIONS = {
 function actionBootstrap(req) {
   const site = siteFromToken_(req.site);
   const waiting = settleOnItsWay_(site.SiteID);   // before reading stock: overdue posted parts count as arrived
-  const parts = readTable_('Parts');
+  const parts = parts_();
   const names = partNames_(parts);
   const moves = movementsAt_(site.SiteID);
   const printers = readTable_('Printers').filter(p => String(p.SiteID) === String(site.SiteID));
@@ -211,10 +211,10 @@ function actionSubmit(req) {
   try {
     // The phone retries batches it could not confirm, so ignore one already recorded
     if (batchSeen_(batchId)) {
-      return { duplicate: true, stock: stockLines_(stockBySite_(locId), partNames_(readTable_('Parts'))) };
+      return { duplicate: true, stock: stockLines_(stockBySite_(locId), partNames_(parts_())) };
     }
 
-    // Normalise codes and add any new parts to the catalogue (marked unreviewed)
+    // Normalise codes and add any new parts to the catalogue (marked unreviewed). Read from the Sheet: this writes to it.
     const parts = readTable_('Parts');
     const byFamily = {};
     parts.forEach(p => { byFamily[p.Family] = p; });
@@ -367,7 +367,7 @@ function actionVan(req) {
   const user = sessionUser_(req.session, false);
   if (['engineer', 'admin'].indexOf(String(user.Role).toLowerCase()) < 0) throw err_('forbidden', 'Engineers only.');
   const loc = vanId_(user);
-  const parts = readTable_('Parts');
+  const parts = parts_();
   const names = partNames_(parts);
   const moves = movementsAt_(loc);
   const out = {
@@ -408,7 +408,7 @@ function actionMyJobs(req) {
   if (['engineer', 'admin'].indexOf(String(user.Role).toLowerCase()) < 0) throw err_('forbidden', 'Engineers only.');
   const cutoff = Date.now() - SAP_DAYS * 86400000;
   const van = vanId_(user);
-  const names = partNames_(readTable_('Parts'));
+  const names = partNames_(parts_());
   const siteNames = {};
   readTable_('Sites').forEach(s => { siteNames[String(s.SiteID)] = s.Name; });
   let kits = null;   // read only if an old line needs a guess
@@ -473,7 +473,11 @@ function actionAdmin(req) {
       if (qty > 0) totals[site] = (totals[site] || 0) + qty;
     });
   });
+  // The dashboard always reads the Parts tab, and refreshes the copy the app's other requests use
+  const gen = partsGen_();
+  forget_('Parts');
   const parts = readTable_('Parts'), version = partsVersion_(parts);
+  keepParts_(gen, parts);
   const vans = vanHoldings_(stockAt, user);
   const spare = surplus_(sites, moves, stockAt, printers, kitRows, countsAs_(parts));
   return {
@@ -767,7 +771,7 @@ function moveKitStock_(user, machine, from, to) {
   const model = cleanModel_(machine.Model);
   const kit = noKit_(machine) ? {} : kitsByModel_()[model] || {};
   const held = stockBySite_(from.SiteID);
-  const names = partNames_(readTable_('Parts'));
+  const names = partNames_(parts_());
   const lines = Object.keys(kit).map(f => ({ family: f, qty: Math.min(held[f] || 0, kit[f] || held[f] || 0) })).filter(l => l.qty > 0);
   if (!lines.length) return [];
   const now = new Date(), batch = Utilities.getUuid();
@@ -934,7 +938,7 @@ let ALIASES_ = null;
 function aliases_() {
   if (ALIASES_) return ALIASES_;
   let parts = [];
-  try { parts = readTable_('Parts'); } catch (e) { /* not set up yet */ }
+  try { parts = parts_(); } catch (e) { /* not set up yet */ }
   const own = {}, out = {};
   parts.forEach(p => { own[String(p.Family)] = true; });
   parts.forEach(p => String(p.ExactCodes || '').split(/[\s,]+/).forEach(c => {
@@ -1267,6 +1271,7 @@ function setCell_(tab, row, heading, value) {
   const rows = CACHE_ && CACHE_['rows:' + tab];
   const r = rows && rows.find(x => x._row === row);
   if (r) r[key_(heading)] = value;
+  if (tab === 'Parts') partsChanged_();
 }
 
 /** Deletes a row: the rows below it move up, so the tab is read again next time. */
@@ -1276,6 +1281,7 @@ function deleteRow_(tab, row) {
   if (tab === 'Parts') {   // its numbers may have been another part's alternatives
     ALIASES_ = null;
     forget_('Movements');
+    partsChanged_();
   }
 }
 
@@ -1297,6 +1303,78 @@ function appendObjects_(name, objects) {
   }
   objects.forEach((o, i) => { o._row = start + i; });
   forget_(name);
+  if (name === 'Parts') partsChanged_();
+}
+
+// ---------------------------------------------------------------- the parts list between requests
+
+/*
+ * Reading the Parts tab (thousands of rows) is most of a site load, so the parts list (part number, name, numbers,
+ * Counts as, Safety critical) is also kept in the script cache between requests. It is read from the Sheet again
+ * whenever it may have changed:
+ * - the app writes to the Parts tab (setCell_, deleteRow_, appendObjects_), or a setup function does;
+ * - someone edits the Parts tab (onEdit in Setup.gs);
+ * - its number of rows changes (deleted or inserted rows, which onEdit does not see);
+ * - the admin dashboard loads: it always reads the tab and refreshes the copy;
+ * - and after PARTS_CACHE_SECONDS at the latest.
+ * The copy is only ever read. Anything that writes to the Parts tab reads the tab itself (readTable_), so it never
+ * writes by an out-of-date row number.
+ */
+const PARTS_KEY = 'parts:v1';
+const PARTS_CACHE_SECONDS = 21600;   // 6 hours, the longest the script cache keeps anything
+const PARTS_CHUNK = 30000;           // characters per cache entry (the cache takes up to 100 KB each)
+const PARTS_MAX_CHUNKS = 60;
+
+/** The Parts tab is about to change, or has: the kept copy is out of date. */
+function partsChanged_() {
+  CacheService.getScriptCache().put(PARTS_KEY + ':gen', Utilities.getUuid(), PARTS_CACHE_SECONDS);
+  if (CACHE_) delete CACHE_.parts;
+}
+
+/** Changes whenever the Parts tab does. Read before reading the tab, so a copy is only kept if nothing changed meanwhile. */
+function partsGen_() {
+  const cache = CacheService.getScriptCache();
+  let gen = cache.get(PARTS_KEY + ':gen');
+  if (!gen) { gen = Utilities.getUuid(); cache.put(PARTS_KEY + ':gen', gen, PARTS_CACHE_SECONDS); }
+  return gen;
+}
+
+/** Keeps the parts list read from the Sheet for the next requests, unless the tab changed while it was being read. */
+function keepParts_(gen, parts) {
+  const text = JSON.stringify(parts.map(p => [String(p.Family), String(p.Name), String(p.ExactCodes || ''), String(p.CountsAs || ''), isTrue_(p.SafetyCritical) ? 1 : 0]));
+  const n = Math.ceil(text.length / PARTS_CHUNK);
+  const cache = CacheService.getScriptCache();
+  if (n > PARTS_MAX_CHUNKS || cache.get(PARTS_KEY + ':gen') !== gen) return;
+  const put = {};
+  put[PARTS_KEY + ':meta'] = JSON.stringify({ gen: gen, lastRow: sheet_('Parts').getLastRow(), n: n });
+  for (let i = 0; i < n; i++) put[PARTS_KEY + ':' + i] = text.slice(i * PARTS_CHUNK, (i + 1) * PARTS_CHUNK);
+  try { cache.putAll(put, PARTS_CACHE_SECONDS); } catch (e) { /* the cache is full or busy: the Sheet is read next time */ }
+}
+
+/**
+ * The Parts tab for reading only: rows with Family, Name, ExactCodes, CountsAs and SafetyCritical, from the kept copy
+ * when nothing has changed. Anything that writes, or needs the other columns, uses readTable_('Parts').
+ */
+function parts_() {
+  if (!CACHE_ || CACHE_['rows:Parts']) return readTable_('Parts');   // outside a request, or already read in this one
+  if (!CACHE_.parts) {
+    const keys = [PARTS_KEY + ':gen', PARTS_KEY + ':meta'];
+    for (let i = 0; i < PARTS_MAX_CHUNKS; i++) keys.push(PARTS_KEY + ':' + i);
+    const got = CacheService.getScriptCache().getAll(keys);
+    const gen = got[keys[0]], meta = got[keys[1]] ? JSON.parse(got[keys[1]]) : null;
+    const text = [];
+    if (gen && meta && meta.gen === gen && meta.lastRow === sheet_('Parts').getLastRow()) {
+      for (let i = 0; i < meta.n; i++) text.push(got[PARTS_KEY + ':' + i]);
+    }
+    if (!text.length || text.some(t => typeof t !== 'string')) {
+      const g = partsGen_();
+      const rows = readTable_('Parts');
+      keepParts_(g, rows);
+      return rows;
+    }
+    CACHE_.parts = JSON.parse(text.join(''));
+  }
+  return CACHE_.parts.map(r => ({ Family: r[0], Name: r[1], ExactCodes: r[2], CountsAs: r[3], SafetyCritical: r[4] === 1 }));
 }
 
 function isTrue_(v) {
