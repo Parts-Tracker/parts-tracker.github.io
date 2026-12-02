@@ -1535,6 +1535,11 @@
     const pcPart = rows('Parts').find(p => p.Family === 'P059K6158X');
     const pc1 = pcLoad(), pc2 = pcLoad();
     check('the next site load uses the kept parts list: same list, same version, Parts tab not read', pc2.reads === 0 && pc2.b.partsVersion === pc1.b.partsVersion && JSON.stringify(pc2.b.parts) === JSON.stringify(pc1.b.parts), [pc1.reads, pc2.reads]);
+    appendObjects_('Movements', [{ MovementID: 'kept-alias', Timestamp: new Date(), SiteID: cacheSite.SiteID, Family: 'P677K0760X', ExactCode: 'P677K07600', Qty: 1, Type: 'BOOK_IN', By: 'T', Role: 'engineer' }]);
+    const pcAlias = pcLoad(), pcTimed = call({ action: 'bootstrap', site: cacheSite.Token, timing: true });
+    SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Movements').deleteRow(rows('Movements').find(m => m.MovementID === 'kept-alias')._row);
+    check('the kept list carries the alternative numbers: stock booked under one shows as its part', pcAlias.reads === 0 && pcAlias.b.stock.some(l => l.family === 'P676K9356X') && !pcAlias.b.stock.some(l => l.family === 'P677K0760X'), pcAlias.b.stock.filter(l => /P67[67]K/.test(l.family)));
+    check('timing: true lists where the time went, and only then', pcTimed.timing && pcTimed.timing.total >= 0 && pcTimed.timing.steps.some(st => st[0] === 'parts list from the kept copy') && !pcTimed.timing.steps.some(st => /^read Parts|parts version|alternative numbers/.test(st[0])) && !pcAlias.b.timing, pcTimed.timing);
     check('the dashboard (read from the Sheet) gives the same parts version', call({ action: 'admin', session: pcSess }).partsVersion === pc2.b.partsVersion);
     pcSheet.getRange(pcPart._row, pcName).setValue('Feed Roll Typed In Sheet');   // someone types in the Parts tab
     onEdit({ range: pcSheet.getRange(pcPart._row, pcName) });

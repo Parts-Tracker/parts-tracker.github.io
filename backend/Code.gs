@@ -80,18 +80,29 @@ function doPost(e) {
     return json_({ ok: false, code: 'bad_request', error: 'Request was not valid JSON.' });
   }
   try {
-    ALIASES_ = null;   // each request reads the parts list afresh
-    CACHE_ = {};       // ...and each tab at most once
+    ALIASES_ = null;   // each request works out the alternative numbers afresh
+    CACHE_ = {};       // ...and reads each tab at most once
+    TIMES_ = [];
+    const start = Date.now();
     const handler = ACTIONS[req.action];
     if (!handler) return json_({ ok: false, code: 'bad_request', error: 'Unknown action.' });
-    return json_(Object.assign({ ok: true }, handler(req)));
+    const out = Object.assign({ ok: true }, handler(req));
+    if (req.timing) out.timing = { total: Date.now() - start, steps: TIMES_ };
+    return json_(out);
   } catch (err) {
     if (err && err.code) return json_({ ok: false, code: err.code, error: err.message });
     console.error(err && err.stack || err);
     return json_({ ok: false, code: 'server', error: 'Something went wrong on the server: ' + (err && err.message) });
   } finally {
     CACHE_ = null;
+    TIMES_ = null;
   }
+}
+
+// Where a request's time goes, for tuning: send timing: true and the reply lists the slow steps in ms
+let TIMES_ = null;
+function time_(label, since) {
+  if (TIMES_) TIMES_.push([label, Date.now() - since]);
 }
 
 const ACTIONS = {
@@ -477,6 +488,7 @@ function actionAdmin(req) {
   const gen = partsGen_();
   forget_('Parts');
   const parts = readTable_('Parts'), version = partsVersion_(parts);
+  parts.version = version;
   keepParts_(gen, parts);
   const vans = vanHoldings_(stockAt, user);
   const spare = surplus_(sites, moves, stockAt, printers, kitRows, countsAs_(parts));
@@ -939,13 +951,18 @@ function aliases_() {
   if (ALIASES_) return ALIASES_;
   let parts = [];
   try { parts = parts_(); } catch (e) { /* not set up yet */ }
+  ALIASES_ = parts.aliases || aliasMap_(parts);   // the kept parts list carries them already worked out
+  return ALIASES_;
+}
+function aliasMap_(parts) {
+  const t = Date.now();
   const own = {}, out = {};
   parts.forEach(p => { own[String(p.Family)] = true; });
   parts.forEach(p => String(p.ExactCodes || '').split(/[\s,]+/).forEach(c => {
     const f = c && normaliseCode(c).family;
     if (f && f !== p.Family && !own[f] && !out[f]) out[f] = String(p.Family);
   }));
-  ALIASES_ = out;
+  time_('work out alternative numbers', t);
   return out;
 }
 /** The family code of any part number, alternative numbers giving their part's own code. */
@@ -962,6 +979,7 @@ function familyOf_(raw) {
 /** Every Movements row: { site, family, qty, row (the whole line keyed by heading) }. Read only: kept for the request. */
 function movementColumns_() {
   if (CACHE_ && CACHE_.moves) return CACHE_.moves;
+  const t = Date.now();
   const sh = sheet_('Movements');
   const last = sh.getLastRow();
   let out = [];
@@ -976,6 +994,7 @@ function movementColumns_() {
       return { site: String(row.SiteID), family: alias[String(row.Family)] || String(row.Family), qty: Number(row.Qty) || 0, row: row };
     });
   }
+  time_('read Movements (' + out.length + ' rows)', t);
   if (CACHE_) CACHE_.moves = out;
   return out;
 }
@@ -1031,14 +1050,21 @@ function partNames_(parts) {
 }
 
 function partsVersion_(parts) {
+  if (parts.version) return parts.version;   // the kept parts list carries it already worked out
+  const t = Date.now();
   const text = parts.map(p => p.Family + '|' + p.Name + '|' + p.ExactCodes + '|' + (p.CountsAs || '') + (isTrue_(p.SafetyCritical) ? '|SCC' : '')).join('\n');
-  return hex_(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, text, Utilities.Charset.UTF_8));
+  const version = hex_(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, text, Utilities.Charset.UTF_8));
+  time_('parts version', t);
+  return version;
 }
 
 /** The parts list for the app: [family, name, exact codes, the kit part it counts as ('' if none), 1 if safety critical]. */
 function partList_(parts) {
+  const t = Date.now();
   const as = countsAs_(parts);
-  return parts.map(p => { const r = [p.Family, p.Name, String(p.ExactCodes || ''), as[p.Family] || '']; if (isTrue_(p.SafetyCritical)) r.push(1); return r; });
+  const out = parts.map(p => { const r = [p.Family, p.Name, String(p.ExactCodes || ''), as[p.Family] || '']; if (isTrue_(p.SafetyCritical)) r.push(1); return r; });
+  time_('parts list for the phone', t);
+  return out;
 }
 
 /**
@@ -1250,6 +1276,7 @@ function sheet_(name) {
 function readTable_(name) {
   let rows = CACHE_ && CACHE_['rows:' + name];
   if (rows) return rows.map(r => Object.assign({}, r));
+  const t = Date.now();
   const values = sheet_(name).getDataRange().getValues();
   const head = values[0].map(String);
   rows = [];
@@ -1259,6 +1286,7 @@ function readTable_(name) {
     head.forEach((h, j) => { o[key_(h)] = values[i][j]; });
     rows.push(o);
   }
+  time_('read ' + name + ' (' + rows.length + ' rows)', t);
   if (!CACHE_) return rows;
   CACHE_['rows:' + name] = rows;
   CACHE_['head:' + name] = head.map(h => key_(h));
@@ -1320,7 +1348,7 @@ function appendObjects_(name, objects) {
  * The copy is only ever read. Anything that writes to the Parts tab reads the tab itself (readTable_), so it never
  * writes by an out-of-date row number.
  */
-const PARTS_KEY = 'parts:v1';
+const PARTS_KEY = 'parts:v2';
 const PARTS_CACHE_SECONDS = 21600;   // 6 hours, the longest the script cache keeps anything
 const PARTS_CHUNK = 30000;           // characters per cache entry (the cache takes up to 100 KB each)
 const PARTS_MAX_CHUNKS = 60;
@@ -1339,9 +1367,16 @@ function partsGen_() {
   return gen;
 }
 
-/** Keeps the parts list read from the Sheet for the next requests, unless the tab changed while it was being read. */
+/**
+ * Keeps the parts list read from the Sheet for the next requests, with its version and alternative numbers worked
+ * out, unless the tab changed while it was being read.
+ */
 function keepParts_(gen, parts) {
-  const text = JSON.stringify(parts.map(p => [String(p.Family), String(p.Name), String(p.ExactCodes || ''), String(p.CountsAs || ''), isTrue_(p.SafetyCritical) ? 1 : 0]));
+  const t = Date.now();
+  const text = JSON.stringify({
+    rows: parts.map(p => [String(p.Family), String(p.Name), String(p.ExactCodes || ''), String(p.CountsAs || ''), isTrue_(p.SafetyCritical) ? 1 : 0]),
+    version: partsVersion_(parts), aliases: aliasMap_(parts)
+  });
   const n = Math.ceil(text.length / PARTS_CHUNK);
   const cache = CacheService.getScriptCache();
   if (n > PARTS_MAX_CHUNKS || cache.get(PARTS_KEY + ':gen') !== gen) return;
@@ -1349,15 +1384,18 @@ function keepParts_(gen, parts) {
   put[PARTS_KEY + ':meta'] = JSON.stringify({ gen: gen, lastRow: sheet_('Parts').getLastRow(), n: n });
   for (let i = 0; i < n; i++) put[PARTS_KEY + ':' + i] = text.slice(i * PARTS_CHUNK, (i + 1) * PARTS_CHUNK);
   try { cache.putAll(put, PARTS_CACHE_SECONDS); } catch (e) { /* the cache is full or busy: the Sheet is read next time */ }
+  time_('keep the parts list (' + n + ' parts of the cache)', t);
 }
 
 /**
  * The Parts tab for reading only: rows with Family, Name, ExactCodes, CountsAs and SafetyCritical, from the kept copy
- * when nothing has changed. Anything that writes, or needs the other columns, uses readTable_('Parts').
+ * when nothing has changed (the list then also carries .version and .aliases). Anything that writes, or needs the
+ * other columns, uses readTable_('Parts').
  */
 function parts_() {
   if (!CACHE_ || CACHE_['rows:Parts']) return readTable_('Parts');   // outside a request, or already read in this one
   if (!CACHE_.parts) {
+    const t = Date.now();
     const keys = [PARTS_KEY + ':gen', PARTS_KEY + ':meta'];
     for (let i = 0; i < PARTS_MAX_CHUNKS; i++) keys.push(PARTS_KEY + ':' + i);
     const got = CacheService.getScriptCache().getAll(keys);
@@ -1373,8 +1411,13 @@ function parts_() {
       return rows;
     }
     CACHE_.parts = JSON.parse(text.join(''));
+    time_('parts list from the kept copy', t);
   }
-  return CACHE_.parts.map(r => ({ Family: r[0], Name: r[1], ExactCodes: r[2], CountsAs: r[3], SafetyCritical: r[4] === 1 }));
+  const kept = CACHE_.parts;
+  const list = kept.rows.map(r => ({ Family: r[0], Name: r[1], ExactCodes: r[2], CountsAs: r[3], SafetyCritical: r[4] === 1 }));
+  list.version = kept.version;
+  list.aliases = kept.aliases;
+  return list;
 }
 
 function isTrue_(v) {
