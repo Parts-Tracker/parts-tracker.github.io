@@ -1425,26 +1425,39 @@
     check('import without an import tab says how to add one', /File > Import > Upload/.test(noTab), noTab);
     const takenName = rows('Parts')[0].Name, keptPart = rows('Parts').find(p => p.Family === 'P059K6158X');
     const imp = SpreadsheetApp.getActiveSpreadsheet().insertSheet('edoc-parts-import');
-    const impRows = [['Part Number', 'Name', 'ExactCodes', 'Counts as'],
-      ['P806E2754X', 'Left Lift Shaft (Alternate) (EC2/SC2)', 'P806E27540, P806E27541', 'P006E7927X'],
-      ['P006E7927X', 'Left Lift Shaft (EC2/SC2/EC/SC)', 'P006E79270', ''],
-      ['P059K6158X', 'Feed Roll (PC2/PC/OHCF C3)', 'P059K61580', ''],   // already a part: left alone
-      ['P123K4567X', takenName, '', ''],                                    // name already used
-      ['P006E7927X', 'Left Lift Shaft again', '', ''],                      // listed twice
-      ['not a code', 'Nothing', '', ''], ['P222K3333X', '', '', '']];
-    imp.getRange(1, 1, impRows.length, 4).setValues(impRows);
+    const nudgerName = rows('Parts').find(p => p.Family === 'P059K5813X').Name;
+    const filterName = rows('Parts').find(p => p.Family === 'P053K9189X').Name;
+    const impRows = [['Part Number', 'Name', 'ExactCodes', 'Counts as', 'Rename'],
+      ['P806E2754X', 'Left Lift Shaft (Alternate) (EC2/SC2)', 'P806E27540, P806E27541', 'P006E7927X', ''],
+      ['P006E7927X', 'Left Lift Shaft (EC2/SC2/EC/SC)', 'P006E79270', '', ''],
+      ['P059K6158X', 'Feed Roll (PC2/PC/OHCF C3)', 'P059K61580', '', ''],          // already a part, not ticked Rename: keeps its name
+      ['P059K5813X', 'Nudger Roll (PC2/PC/OHCF C3)', 'P059K58130', '', 'TRUE'],     // already a part, ticked Rename
+      ['P053K9189X', takenName, '', '', 'TRUE'],                                     // rename to a name another part has: skipped
+      ['P123K4567X', nudgerName, '', '', ''],                                        // its old name, freed by the rename
+      ['P124K4567X', takenName, '', '', ''],                                         // name already used
+      ['P006E7927X', 'Left Lift Shaft again', '', '', ''],                           // listed twice
+      ['not a code', 'Nothing', '', '', ''], ['P222K3333X', '', '', '', '']];
+    imp.getRange(1, 1, impRows.length, 5).setValues(impRows);
     const partsBefore = rows('Parts').length;
     previewImportParts();
     check('import preview changes nothing', rows('Parts').length === partsBefore);
     importParts();
     const added = rows('Parts').slice(partsBefore);
-    check('import adds only the new parts, reviewed and marked as from the manuals', added.length === 2 && added.every(p => isTrue_(p.Reviewed) && p.AddedBy === 'eDoc manuals'), added);
+    check('import adds only the new parts, reviewed and marked as from the manuals', added.length === 3 && added.every(p => isTrue_(p.Reviewed) && p.AddedBy === 'eDoc manuals'), added);
     const alt = added.find(p => p.Family === 'P806E2754X');
     check('import keeps the exact codes and the alternate counts as its main part', alt && alt.ExactCodes === 'P806E27540, P806E27541' && alt.CountsAs === 'P006E7927X', alt);
-    check('import leaves existing parts and their names alone', JSON.stringify(rows('Parts').find(p => p.Family === 'P059K6158X')) === JSON.stringify(keptPart));
-    check('import skips a name already used, a repeat, a bad code and a missing name', !rows('Parts').some(p => ['P123K4567X', 'P222K3333X'].includes(p.Family)) && rows('Parts').filter(p => p.Family === 'P006E7927X').length === 1);
+    const fr = rows('Parts').find(p => p.Family === 'P059K6158X');
+    check('an existing part not ticked Rename keeps its name and codes', fr.Name === keptPart.Name && fr.ExactCodes === keptPart.ExactCodes, fr);
+    check('parts added by the old sample data are relabelled as from the manuals', keptPart.AddedBy === 'Sample' && fr.AddedBy === 'eDoc manuals', [keptPart.AddedBy, fr.AddedBy]);
+    check('an existing part ticked Rename gets the new name', rows('Parts').find(p => p.Family === 'P059K5813X').Name === 'Nudger Roll (PC2/PC/OHCF C3)');
+    check('a rename to a name another part already has is skipped', rows('Parts')[0].Family !== 'P053K9189X' && rows('Parts').find(p => p.Family === 'P053K9189X').Name === filterName, [filterName, takenName]);
+    check('a renamed part frees its old name for a new part', added.some(p => p.Family === 'P123K4567X' && p.Name === nudgerName), added);
+    check('import skips a name already used, a repeat, a bad code and a missing name', !rows('Parts').some(p => ['P124K4567X', 'P222K3333X'].includes(p.Family)) && rows('Parts').filter(p => p.Family === 'P006E7927X').length === 1);
+    const namesNow = rows('Parts').map(p => String(p.Name).toLowerCase());
+    check('part names are still all different', new Set(namesNow).size === namesNow.length);
+    const snapshot = JSON.stringify(rows('Parts'));
     importParts();
-    check('running the import again adds nothing', rows('Parts').length === partsBefore + 2);
+    check('running the import again changes nothing', JSON.stringify(rows('Parts')) === snapshot);
     const bootAfter = call({ action: 'bootstrap', site: rows('Sites').find(s => isTrue_(s.Active)).Token });
     check('imported parts reach the phone, the alternate counting as its main part', (bootAfter.parts || []).some(p => p[0] === 'P806E2754X' && p[3] === 'P006E7927X'), (bootAfter.parts || []).filter(p => /P806E2754X/.test(p[0])));
   } catch (e) {

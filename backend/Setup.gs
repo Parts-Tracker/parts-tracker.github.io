@@ -164,7 +164,8 @@ function logKitPlan_(plan, preview) {
 /** Shows what archiveMovements would do, without changing anything. */
 // ---- Parts from the eDoc service manuals (or any list of parts) ----
 // Upload the list as a new tab (File > Import > Upload > Insert new sheet) with the headings Part Number, Name and,
-// if wanted, ExactCodes and Counts as. Run previewImportParts to see what would happen, then importParts.
+// if wanted, ExactCodes, Counts as and Rename. Run previewImportParts to see what would happen, then importParts.
+// A part already on the Parts tab keeps its name unless its row has Rename = TRUE.
 
 const IMPORT_TABS = ['Import', 'edoc-parts-import'];
 const IMPORT_BY = 'eDoc manuals';
@@ -176,17 +177,21 @@ function previewImportParts() {
 }
 
 /**
- * Adds the parts on the import tab to the Parts tab, already reviewed. Parts already on the Parts tab are left exactly
- * as they are (your names are kept), and a part whose name is already used is skipped, so names stay unique.
- * Running it again adds nothing. Delete the import tab afterwards.
+ * Adds the parts on the import tab to the Parts tab, already reviewed. Parts already on the Parts tab keep their name
+ * unless the row says Rename = TRUE; parts first added by the old sample data (Added by "Sample") are relabelled as
+ * from the import. A name already used by another part is skipped, so names stay unique. Running it again changes
+ * nothing. Delete the import tab afterwards.
  */
 function importParts() {
   withLock_(() => {
     const plan = importPartsPlan_();
     const now = new Date();
+    const sh = sheet_('Parts'), nameCol = col_('Parts', 'Name'), byCol = col_('Parts', 'AddedBy');
+    plan.rename.forEach(r => sh.getRange(r.row, nameCol).setValue(r.to));
+    plan.relabel.forEach(r => sh.getRange(r.row, byCol).setValue(IMPORT_BY));
     appendObjects_('Parts', plan.add.map(p => ({ Family: p.family, Name: p.name, ExactCodes: p.exact, CountsAs: p.countsAs, Reviewed: true, AddedBy: IMPORT_BY, AddedAt: now })));
     logImportPlan_(plan);
-    console.log(plan.add.length + ' part(s) added to the Parts tab. You can delete the import tab now.');
+    console.log(plan.add.length + ' part(s) added, ' + plan.rename.length + ' renamed, ' + plan.relabel.length + ' relabelled. You can delete the import tab now.');
   });
 }
 
@@ -195,18 +200,31 @@ function importPartsPlan_() {
   if (!tab) throw new Error('No import tab found. Upload the parts list as a new tab called "Import" (File > Import > Upload > Insert new sheet), then run this again.');
   const rows = readTable_(tab.getName());
   const parts = readTable_('Parts');
-  const have = {}, names = {};
-  parts.forEach(p => { have[normaliseCode(p.Family).family] = true; names[String(p.Name).trim().toLowerCase()] = true; });
-  const plan = { tab: tab.getName(), rows: rows.length, add: [], already: 0, badCode: [], noName: [], nameUsed: [], repeated: 0 };
+  const have = {}, names = {};   // names: lower-case name -> the part number using it
+  parts.forEach(p => { const f = normaliseCode(p.Family).family; have[f] = p; names[String(p.Name).trim().toLowerCase()] = f; });
+  const plan = { tab: tab.getName(), rows: rows.length, add: [], rename: [], relabel: [], already: 0, badCode: [], noName: [], nameUsed: [], repeated: 0 };
   const seen = {};
+  // Existing parts first, so a renamed part's old name is free for the rest
+  rows.forEach(r => {
+    const n = normaliseCode(r.Family), name = String(r.Name || '').trim(), p = have[n.family];
+    if (!p || n.warning || seen[n.family]) return;
+    seen[n.family] = true;
+    if (String(p.AddedBy).trim() === 'Sample') plan.relabel.push({ row: p._row, family: n.family });
+    const from = String(p.Name).trim();
+    if (!isTrue_(r.Rename) || !name || name === from) { plan.already++; return; }
+    const user = names[name.toLowerCase()];
+    if (user && user !== n.family) { plan.nameUsed.push(n.family + ' ' + name); return; }
+    delete names[from.toLowerCase()]; names[name.toLowerCase()] = n.family;
+    plan.rename.push({ row: p._row, family: n.family, from, to: name.slice(0, 120) });
+  });
   rows.forEach(r => {
     const n = normaliseCode(r.Family), name = String(r.Name || '').trim();
     if (!n.family || n.warning) { plan.badCode.push(String(r.Family)); return; }
-    if (have[n.family]) { plan.already++; return; }
+    if (have[n.family]) return;   // dealt with above
     if (seen[n.family]) { plan.repeated++; return; }
     if (!name) { plan.noName.push(n.family); return; }
     if (names[name.toLowerCase()]) { plan.nameUsed.push(n.family + ' ' + name); return; }
-    seen[n.family] = true; names[name.toLowerCase()] = true;
+    seen[n.family] = true; names[name.toLowerCase()] = n.family;
     const exact = String(r.ExactCodes || '').split(/[\s,]+/).filter(Boolean).map(c => normaliseCode(c).exact).filter(c => normaliseCode(c).family === n.family);
     const to = normaliseCode(r.CountsAs).family;
     plan.add.push({ family: n.family, name: name.slice(0, 120), exact: exact.join(', '), countsAs: to && to !== n.family ? to : '' });
@@ -217,7 +235,9 @@ function importPartsPlan_() {
 function logImportPlan_(p) {
   console.log('Import tab "' + p.tab + '": ' + p.rows + ' row(s).');
   console.log(p.add.length + ' new part(s) to add' + (p.add.length ? ', e.g. ' + p.add.slice(0, 3).map(a => a.family + ' ' + a.name).join('; ') : '') + '.');
-  console.log(p.already + ' already on the Parts tab (left as they are).' + (p.repeated ? ' ' + p.repeated + ' listed twice (added once).' : ''));
+  console.log(p.rename.length + ' existing part(s) to rename' + (p.rename.length ? ', e.g. ' + p.rename.slice(0, 3).map(r => r.from + ' -> ' + r.to).join('; ') : '') + '.');
+  if (p.relabel.length) console.log(p.relabel.length + ' part(s) added by the old sample data to relabel as "' + IMPORT_BY + '": ' + p.relabel.map(r => r.family).join(', '));
+  console.log(p.already + ' already on the Parts tab with their name kept.' + (p.repeated ? ' ' + p.repeated + ' listed twice (used once).' : ''));
   if (p.nameUsed.length) console.log('Skipped, name already used by another part (' + p.nameUsed.length + '): ' + p.nameUsed.slice(0, 20).join('; '));
   if (p.badCode.length) console.log('Skipped, not a part number (' + p.badCode.length + '): ' + p.badCode.slice(0, 20).join(', '));
   if (p.noName.length) console.log('Skipped, no name (' + p.noName.length + '): ' + p.noName.slice(0, 20).join(', '));
