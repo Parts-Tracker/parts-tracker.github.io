@@ -1577,7 +1577,7 @@
     eggPresses++;
     try { if (navigator.vibrate) navigator.vibrate([60, 40, 60, 40, 200]); } catch (e) {}
     const done = () => { $('doNotPress').textContent = eggPresses === 1 ? 'I said do NOT press' : 'Do not press. Seriously.'; };
-    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (reducedMotion()) {
       $('doNotPress').classList.add('egg-shake');
       setTimeout(() => $('doNotPress').classList.remove('egg-shake'), 600);
       toast(line[0]); done(); return;

@@ -43,6 +43,17 @@ function runSetup() {
   console.log('Sheets are ready in "' + spreadsheet_().getName() + '". Next: add sites, printers and users, then deploy the web app.');
 }
 
+function runSiteTokens() {
+  ensureSiteTokens_();
+  console.log('Every site now has an ID and a QR token.');
+}
+
+function runHashPins() {
+  const n = hashPendingPins_();
+  const dupes = duplicatePins_();
+  console.log(n + ' PIN(s) secured.' + (dupes.length ? ' Warning: these people share a PIN: ' + dupes.join(', ') : ''));
+}
+
 /** Turns on the daily Up Time Kit email at the ReportHour on the Settings tab. Run again after changing the hour. */
 function installDailyReport() {
   ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'sendDailyKitReport').forEach(t => ScriptApp.deleteTrigger(t));
@@ -159,15 +170,12 @@ function logKitPlan_(plan, preview) {
     (plan.length - busy.length) + ' site(s) not yet counted already match the kit. Sites that have been counted are left as counted.');
 }
 
-// ---- Archive old movements: keeps the Movements tab small without changing any stock
-
-/** Shows what archiveMovements would do, without changing anything. */
 // ---- Parts from the eDoc service manuals (or any list of parts) ----
 // Upload the list as a new tab (File > Import > Upload > Insert new sheet) with the headings Part Number, Name and,
 // if wanted, ExactCodes, Counts as, Safety critical and Rename. Run previewImportParts to see what would happen, then importParts.
 // A part already on the Parts tab keeps its name unless its row has Rename = TRUE.
 
-const IMPORT_TABS = ['parts-restore', 'Import', 'edoc-parts-import'];   // the first one found is used
+const IMPORT_TABS = ['Import', 'edoc-parts-import'];   // the first one found is used
 const IMPORT_BY = 'eDoc manuals';
 
 function previewImportParts() {
@@ -178,25 +186,23 @@ function previewImportParts() {
 
 /**
  * Adds the parts on the import tab to the Parts tab, already reviewed. Parts already on the Parts tab keep their name
- * unless the row says Rename = TRUE; parts first added by the old sample data (Added by "Sample") are relabelled as
- * from the import. A name already used by another part is skipped, so names stay unique. Running it again changes
- * nothing. Delete the import tab afterwards.
+ * unless the row says Rename = TRUE. A name already used by another part is skipped, so names stay unique. Running it
+ * again changes nothing. Delete the import tab afterwards.
  */
 function importParts() {
   withLock_(() => {
     const plan = importPartsPlan_();
     const now = new Date();
-    const sh = sheet_('Parts'), nameCol = col_('Parts', 'Name'), byCol = col_('Parts', 'AddedBy');
+    const sh = sheet_('Parts'), nameCol = col_('Parts', 'Name');
     let sccCol = 0;
     if (plan.add.some(p => p.scc) || plan.flag.length) {
       try { sccCol = col_('Parts', 'Safety critical'); } catch (e) { throw new Error('The Parts tab has no "Safety critical" column yet. Run Parts Tracker > Set up sheets first, then run this again.'); }
     }
     plan.rename.forEach(r => sh.getRange(r.row, nameCol).setValue(r.to));
-    plan.relabel.forEach(r => sh.getRange(r.row, byCol).setValue(IMPORT_BY));
     plan.flag.forEach(r => sh.getRange(r.row, sccCol).setValue(true));
-    appendObjects_('Parts', plan.add.map(p => ({ Family: p.family, Name: p.name, ExactCodes: p.exact, CountsAs: p.countsAs, SafetyCritical: p.scc ? true : undefined, Reviewed: true, AddedBy: p.by || IMPORT_BY, AddedAt: now })));
+    appendObjects_('Parts', plan.add.map(p => ({ Family: p.family, Name: p.name, ExactCodes: p.exact, CountsAs: p.countsAs, SafetyCritical: p.scc ? true : undefined, Reviewed: true, AddedBy: IMPORT_BY, AddedAt: now })));
     logImportPlan_(plan);
-    console.log(plan.add.length + ' part(s) added, ' + plan.rename.length + ' renamed, ' + plan.relabel.length + ' relabelled, ' + plan.flag.length + ' existing marked safety critical. You can delete the import tab now.');
+    console.log(plan.add.length + ' part(s) added, ' + plan.rename.length + ' renamed, ' + plan.flag.length + ' existing marked safety critical. You can delete the import tab now.');
   });
 }
 
@@ -207,14 +213,13 @@ function importPartsPlan_() {
   const parts = readTable_('Parts');
   const have = {}, names = {};   // names: lower-case name -> the part number using it
   parts.forEach(p => { const f = normaliseCode(p.Family).family; have[f] = p; names[String(p.Name).trim().toLowerCase()] = f; });
-  const plan = { tab: tab.getName(), rows: rows.length, add: [], rename: [], relabel: [], flag: [], already: 0, badCode: [], noName: [], nameUsed: [], repeated: 0 };
+  const plan = { tab: tab.getName(), rows: rows.length, add: [], rename: [], flag: [], already: 0, badCode: [], noName: [], nameUsed: [], repeated: 0 };
   const seen = {};
   // Existing parts first, so a renamed part's old name is free for the rest
   rows.forEach(r => {
     const n = normaliseCode(r.Family), name = String(r.Name || '').trim(), p = have[n.family];
     if (!p || n.warning || seen[n.family]) return;
     seen[n.family] = true;
-    if (String(p.AddedBy).trim() === 'Sample') plan.relabel.push({ row: p._row, family: n.family });
     if (isTrue_(r.SafetyCritical) && !isTrue_(p.SafetyCritical)) plan.flag.push({ row: p._row, family: n.family });
     const from = String(p.Name).trim();
     if (!isTrue_(r.Rename) || !name || name === from) { plan.already++; return; }
@@ -225,8 +230,7 @@ function importPartsPlan_() {
   });
   rows.forEach(r => {
     const n = normaliseCode(r.Family), name = String(r.Name || '').trim();
-    // Codes of an unusual shape (e.g. inkjet parts) only come back from a restore list
-    if (!n.family || (n.warning && plan.tab !== 'parts-restore')) { plan.badCode.push(String(r.Family)); return; }
+    if (!n.family || n.warning) { plan.badCode.push(String(r.Family)); return; }
     if (have[n.family]) return;   // dealt with above
     if (seen[n.family]) { plan.repeated++; return; }
     if (!name) { plan.noName.push(n.family); return; }
@@ -235,7 +239,7 @@ function importPartsPlan_() {
     // All its numbers, alternative part numbers included
     const exact = String(r.ExactCodes || '').split(/[\s,]+/).filter(Boolean).map(c => normaliseCode(c).exact).filter((c, i, a) => c && a.indexOf(c) === i);
     const to = normaliseCode(r.CountsAs).family;
-    plan.add.push({ family: n.family, name: name.slice(0, 120), exact: exact.join(', '), countsAs: to && to !== n.family ? to : '', scc: isTrue_(r.SafetyCritical), by: String(r.AddedBy || '').trim() });
+    plan.add.push({ family: n.family, name: name.slice(0, 120), exact: exact.join(', '), countsAs: to && to !== n.family ? to : '', scc: isTrue_(r.SafetyCritical) });
   });
   return plan;
 }
@@ -245,197 +249,15 @@ function logImportPlan_(p) {
   console.log(p.add.length + ' new part(s) to add' + (p.add.length ? ', e.g. ' + p.add.slice(0, 3).map(a => a.family + ' ' + a.name).join('; ') : '') + '.');
   console.log(p.rename.length + ' existing part(s) to rename' + (p.rename.length ? ', e.g. ' + p.rename.slice(0, 3).map(r => r.from + ' -> ' + r.to).join('; ') : '') + '.');
   if (p.add.some(a => a.scc) || p.flag.length) console.log((p.add.filter(a => a.scc).length + p.flag.length) + ' part(s) will be marked Safety critical (' + p.flag.length + ' of them already on the Parts tab).');
-  if (p.relabel.length) console.log(p.relabel.length + ' part(s) added by the old sample data to relabel as "' + IMPORT_BY + '": ' + p.relabel.map(r => r.family).join(', '));
   console.log(p.already + ' already on the Parts tab with their name kept.' + (p.repeated ? ' ' + p.repeated + ' listed twice (used once).' : ''));
   if (p.nameUsed.length) console.log('Skipped, name already used by another part (' + p.nameUsed.length + '): ' + p.nameUsed.slice(0, 20).join('; '));
   if (p.badCode.length) console.log('Skipped, not a part number (' + p.badCode.length + '): ' + p.badCode.slice(0, 20).join(', '));
   if (p.noName.length) console.log('Skipped, no name (' + p.noName.length + '): ' + p.noName.slice(0, 20).join(', '));
 }
 
-// ---- Alternative part numbers: one part, several numbers ----
-// Upload the merge list as a new tab (File > Import > Upload > Insert new sheet), headings: Part Number (the part
-// kept), Name (blank = keep), Add codes (its other numbers), Remove rows (Parts rows that are really this part),
-// Safety critical, Clear counts as. Run previewMergeParts, then mergeParts, then delete the tab.
-// The other numbers go in the kept part's ExactCodes, so scanning or searching any of them finds it, and stock
-// already booked under a removed row's number counts as the kept part (nothing in Movements is changed).
+// ---- Archive old movements: keeps the Movements tab small without changing any stock
 
-const MERGE_TABS = ['Merge', 'edoc-merge'];
-
-function previewMergeParts() {
-  logMergePlan_(mergePlan_());
-  console.log('Nothing has been changed. Run mergeParts to do it.');
-}
-
-function mergeParts() {
-  withLock_(() => {
-    const plan = mergePlan_();
-    const sh = sheet_('Parts');
-    const col = h => col_('Parts', h);
-    const famCol = col('Part Number');
-    const sccCol = plan.flag.length ? col('Safety critical') : 0;
-    // Every write and delete first checks the row still holds that part, finding it again if rows have moved
-    // (someone deleting or sorting rows while this runs): it never changes or deletes the wrong part.
-    const rowOf = (family, row) => {
-      if (row && normaliseCode(sh.getRange(row, famCol).getValue()).family === family) return row;
-      const fams = sh.getRange(1, famCol, sh.getLastRow(), 1).getValues();
-      for (let i = 1; i < fams.length; i++) if (normaliseCode(fams[i][0]).family === family) return i + 1;
-      return 0;
-    };
-    const missed = [];
-    plan.update.forEach(u => {
-      const r = rowOf(u.family, u.row);
-      if (!r) { missed.push(u.family); return; }
-      if (u.codes !== null) sh.getRange(r, col('ExactCodes')).setValue(u.codes);
-      if (u.name) sh.getRange(r, col('Name')).setValue(u.name);
-      if (u.clear) sh.getRange(r, col('Counts as')).setValue('');
-      if (u.flag) sh.getRange(r, sccCol).setValue(true);
-    });
-    // Bottom up, so the row numbers above stay right
-    plan.remove.slice().sort((a, b) => b.row - a.row).forEach(x => {
-      const r = rowOf(x.family, x.row);
-      if (r) sh.deleteRow(r); else missed.push(x.family);
-    });
-    if (missed.length) console.log('Not found when it came to it (left alone): ' + missed.join(', '));
-    ALIASES_ = null;
-    logMergePlan_(plan);
-    console.log('Done: ' + plan.remove.length + ' row(s) removed, ' + plan.update.length + ' part(s) updated. You can delete the merge tab now.');
-  });
-}
-
-function mergePlan_() {
-  const tab = MERGE_TABS.map(n => spreadsheet_().getSheetByName(n)).filter(Boolean)[0];
-  if (!tab) throw new Error('No merge tab. Upload edoc-merge.csv with File > Import > Upload > Insert new sheet(s), then run this again.');
-  const rows = readTable_(tab.getName());
-  const parts = readTable_('Parts');
-  const byFamily = {};
-  parts.forEach(p => { byFamily[normaliseCode(p.Family).family] = p; });
-  const stock = {};
-  movementColumns_().forEach(m => { stock[m.family] = (stock[m.family] || 0) + m.qty; });
-  const plan = { tab: tab.getName(), rows: rows.length, update: [], remove: [], flag: [], missing: [], nameUsed: [], withStock: [], notImported: [] };
-  const removing = {};
-  rows.forEach(r => (String(r['Remove rows'] || '').split(/[\s,]+/).filter(Boolean)).forEach(c => { removing[normaliseCode(c).family] = true; }));
-  // Names after the merge, to keep them unique
-  const names = {};
-  parts.forEach(p => { if (!removing[p.Family]) names[String(p.Name).trim().toLowerCase()] = p.Family; });
-  rows.forEach(r => {
-    const f = normaliseCode(r.Family).family, p = byFamily[f];
-    if (!f) return;
-    if (!p) { plan.missing.push(f); return; }
-    if (removing[f]) { plan.missing.push(f + ' (also listed to remove)'); return; }
-    const codes = String(p.ExactCodes || '').split(/[\s,]+/).filter(Boolean);
-    const add = c => { const n = normaliseCode(c); if (n.exact && n.exact !== f && codes.indexOf(n.exact) < 0) codes.push(n.exact); };
-    String(r['Add codes'] || '').split(/[\s,]+/).filter(Boolean).forEach(add);
-    String(r['Remove rows'] || '').split(/[\s,]+/).filter(Boolean).forEach(c => {
-      const g = normaliseCode(c).family, q = byFamily[g];
-      add(g);
-      if (!q || g === f) return;
-      String(q.ExactCodes || '').split(/[\s,]+/).filter(Boolean).forEach(add);
-      plan.remove.push({ row: q._row, family: g, into: f, name: q.Name });
-      if (stock[g]) plan.withStock.push(g + ' (' + stock[g] + ') -> ' + f);
-      if (String(q.AddedBy).trim() !== IMPORT_BY) plan.notImported.push(g + ' ' + q.Name + ' -> ' + f);
-      if (isTrue_(q.SafetyCritical) && !isTrue_(p.SafetyCritical) && plan.flag.indexOf(f) < 0) plan.flag.push(f);
-    });
-    const joined = codes.join(', ');
-    let name = String(r.Name || '').trim();
-    if (name && name !== String(p.Name).trim()) {
-      const used = names[name.toLowerCase()];
-      if (used && used !== f) { plan.nameUsed.push(f + ' ' + name + ' (used by ' + used + ')'); name = ''; }
-      else { delete names[String(p.Name).trim().toLowerCase()]; names[name.toLowerCase()] = f; }
-    } else name = '';
-    const clear = isTrue_(r['Clear counts as']) && !!String(p.CountsAs || '').trim();
-    if (isTrue_(r.SafetyCritical) && !isTrue_(p.SafetyCritical) && plan.flag.indexOf(f) < 0) plan.flag.push(f);
-    const flag = plan.flag.indexOf(f) >= 0;
-    const codesChanged = joined !== String(p.ExactCodes || '');
-    if (codesChanged || name || clear || flag) plan.update.push({ row: p._row, family: f, codes: codesChanged ? joined : null, name: name, from: p.Name, clear: clear, flag: flag });
-  });
-  return plan;
-}
-
-function logMergePlan_(p) {
-  console.log('Merge tab "' + p.tab + '": ' + p.rows + ' row(s).');
-  console.log(p.remove.length + ' Parts row(s) to remove (the same part as another), e.g. ' + p.remove.slice(0, 4).map(r => r.family + ' ' + r.name + ' -> ' + r.into).join('; ') + '.');
-  console.log(p.update.length + ' part(s) to update: ' + p.update.filter(u => u.codes !== null).length + ' get more part numbers, ' +
-    p.update.filter(u => u.name).length + ' renamed, ' + p.update.filter(u => u.clear).length + ' lose a wrong Counts as.');
-  const renames = p.update.filter(u => u.name);
-  if (renames.length) console.log('Renames, e.g. ' + renames.slice(0, 5).map(u => u.from + ' -> ' + u.name).join('; ') + '.');
-  if (p.flag.length) console.log(p.flag.length + ' part(s) to mark Safety critical.');
-  if (p.notImported.length) console.log('Removed rows that were not from the import (check these): ' + p.notImported.join('; '));
-  if (p.withStock.length) console.log('Removed rows with stock: it counts as the kept part from now on: ' + p.withStock.join('; '));
-  if (p.nameUsed.length) console.log('Name kept, the new one is used by another part: ' + p.nameUsed.join('; '));
-  if (p.missing.length) console.log('Not on the Parts tab, skipped: ' + p.missing.slice(0, 30).join(', '));
-}
-
-// ---- Repairing parts: set given parts' Name, ExactCodes and Safety critical exactly ----
-// Upload the list as a tab called parts-fix (headings Part Number, Name, ExactCodes, Safety critical; a blank Name
-// keeps the name, Safety critical TRUE or FALSE sets it, blank keeps it). previewFixParts, then fixParts.
-
-function previewFixParts() {
-  logFixPlan_(fixPlan_());
-  console.log('Nothing has been changed. Run fixParts to do it.');
-}
-
-function fixParts() {
-  withLock_(() => {
-    const plan = fixPlan_();
-    const sh = sheet_('Parts'), famCol = col_('Parts', 'Part Number');
-    const sccCol = plan.fix.some(x => x.scc !== null) ? col_('Parts', 'Safety critical') : 0;
-    const missed = [];
-    plan.fix.forEach(x => {
-      // The row must still hold that part; if rows have moved, find it again
-      let r = x.row;
-      if (normaliseCode(sh.getRange(r, famCol).getValue()).family !== x.family) {
-        const fams = sh.getRange(1, famCol, sh.getLastRow(), 1).getValues();
-        r = 0;
-        for (let i = 1; i < fams.length; i++) if (normaliseCode(fams[i][0]).family === x.family) { r = i + 1; break; }
-      }
-      if (!r) { missed.push(x.family); return; }
-      if (x.name) sh.getRange(r, col_('Parts', 'Name')).setValue(x.name);
-      if (x.codes !== null) sh.getRange(r, col_('Parts', 'ExactCodes')).setValue(x.codes);
-      if (x.scc !== null) sh.getRange(r, sccCol).setValue(x.scc);
-    });
-    ALIASES_ = null;
-    logFixPlan_(plan);
-    console.log('Done: ' + (plan.fix.length - missed.length) + ' part(s) fixed.' + (missed.length ? ' Not found: ' + missed.join(', ') : '') + ' You can delete the parts-fix tab now.');
-  });
-}
-
-function fixPlan_() {
-  const tab = spreadsheet_().getSheetByName('parts-fix');
-  if (!tab) throw new Error('No parts-fix tab. Upload parts-fix.csv with File > Import > Upload > Insert new sheet(s), then run this again.');
-  const rows = readTable_('parts-fix'), parts = readTable_('Parts');
-  const byFamily = {}, names = {};
-  parts.forEach(p => { byFamily[normaliseCode(p.Family).family] = p; names[String(p.Name).trim().toLowerCase()] = normaliseCode(p.Family).family; });
-  const plan = { rows: rows.length, fix: [], missing: [], nameUsed: [] };
-  // Names given here replace the old ones, so a name may move from one part to another within the list
-  rows.forEach(r => { const p = byFamily[normaliseCode(r.Family).family]; if (p && String(r.Name || '').trim()) delete names[String(p.Name).trim().toLowerCase()]; });
-  rows.forEach(r => {
-    const f = normaliseCode(r.Family).family, p = byFamily[f];
-    if (!p) { plan.missing.push(f); return; }
-    let name = String(r.Name || '').trim();
-    if (name) {
-      if (names[name.toLowerCase()] && names[name.toLowerCase()] !== f) { plan.nameUsed.push(f + ' ' + name); name = ''; }
-      else names[name.toLowerCase()] = f;
-    }
-    if (name === String(p.Name).trim()) name = '';
-    const codes = r.ExactCodes === undefined || String(r.ExactCodes).trim() === '' ? null :
-      String(r.ExactCodes).split(/[\s,]+/).filter(Boolean).map(c => normaliseCode(c).exact).join(', ');
-    const sccText = String(r.SafetyCritical === undefined ? '' : r.SafetyCritical).trim();
-    const scc = sccText === '' ? null : isTrue_(sccText);
-    const x = { row: p._row, family: f, from: p.Name, name: name, codes: codes === String(p.ExactCodes || '') ? null : codes,
-      scc: scc === null || scc === isTrue_(p.SafetyCritical) ? null : scc };
-    if (x.name || x.codes !== null || x.scc !== null) plan.fix.push(x);
-  });
-  return plan;
-}
-
-function logFixPlan_(p) {
-  console.log('parts-fix tab: ' + p.rows + ' row(s). ' + p.fix.length + ' part(s) to change: ' + p.fix.filter(x => x.name).length + ' names, ' +
-    p.fix.filter(x => x.codes !== null).length + ' part number lists, ' + p.fix.filter(x => x.scc !== null).length + ' Safety critical.');
-  p.fix.filter(x => x.name).slice(0, 6).forEach(x => console.log('  ' + x.family + ': ' + x.from + ' -> ' + x.name));
-  if (p.nameUsed.length) console.log('Name not changed, used by another part: ' + p.nameUsed.join('; '));
-  if (p.missing.length) console.log('Not on the Parts tab, skipped: ' + p.missing.join(', '));
-}
-
+/** Shows what archiveMovements would do, without changing anything. */
 function previewArchive() {
   const plan = archivePlan_();
   logArchivePlan_(plan);
@@ -559,17 +381,6 @@ function archiveBook_() {
   return book;
 }
 
-function runSiteTokens() {
-  ensureSiteTokens_();
-  console.log('Every site now has an ID and a QR token.');
-}
-
-function runHashPins() {
-  const n = hashPendingPins_();
-  const dupes = duplicatePins_();
-  console.log(n + ' PIN(s) secured.' + (dupes.length ? ' Warning: these people share a PIN: ' + dupes.join(', ') : ''));
-}
-
 function setupSheets_() {
   const ss = spreadsheet_();
   // A missing Movements tab means all stock history is gone: never quietly replace it with an empty one
@@ -606,10 +417,6 @@ function setupSheets_() {
   protectMovements_();
 }
 
-/**
- * The Kits and VanKit tabs show each part's name, looked up from the Parts tab by one formula in the
- * Name heading cell, so names follow any rename and new rows fill in by themselves.
- */
 /** Column number to letters: 1 -> A, 27 -> AA. */
 function colLetter_(n) {
   let s = '';
@@ -617,6 +424,10 @@ function colLetter_(n) {
   return s;
 }
 
+/**
+ * The Kits, VanKit and Movements tabs show each part's name, looked up from the Parts tab by one formula in the
+ * Name heading cell, so names follow any rename and new rows fill in by themselves.
+ */
 function addNameLookups_() {
   const pCode = colLetter_(col_('Parts', 'Part Number')), pName = colLetter_(col_('Parts', 'Name'));
   // Movements gets its Name column next to the part number the first time (after that it stays wherever it is moved)

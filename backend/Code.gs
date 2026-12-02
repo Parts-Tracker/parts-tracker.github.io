@@ -2,7 +2,7 @@
  * Parts Tracker - backend (Google Apps Script, bound to the tracker Google Sheet).
  *
  * The phone app (hosted separately) POSTs JSON to this web app's /exec URL:
- *   { action: 'bootstrap' | 'login' | 'submit' | 'admin', ...fields }
+ *   { action: one of ACTIONS below, ...fields }
  * and gets back { ok: true, ... } or { ok: false, error, code }.
  *
  * Stock is never typed in: it is the sum of the Movements rows for a site.
@@ -81,6 +81,7 @@ function doPost(e) {
   }
   try {
     ALIASES_ = null;   // each request reads the parts list afresh
+    CACHE_ = {};       // ...and each tab at most once
     const handler = ACTIONS[req.action];
     if (!handler) return json_({ ok: false, code: 'bad_request', error: 'Unknown action.' });
     return json_(Object.assign({ ok: true }, handler(req)));
@@ -88,6 +89,8 @@ function doPost(e) {
     if (err && err.code) return json_({ ok: false, code: err.code, error: err.message });
     console.error(err && err.stack || err);
     return json_({ ok: false, code: 'server', error: 'Something went wrong on the server: ' + (err && err.message) });
+  } finally {
+    CACHE_ = null;
   }
 }
 
@@ -204,6 +207,7 @@ function actionSubmit(req) {
 
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
+  forgetAll_();   // another request may have written while this one waited
   try {
     // The phone retries batches it could not confirm, so ignore one already recorded
     if (batchSeen_(batchId)) {
@@ -469,7 +473,7 @@ function actionAdmin(req) {
       if (qty > 0) totals[site] = (totals[site] || 0) + qty;
     });
   });
-  const parts = readTable_('Parts');
+  const parts = readTable_('Parts'), version = partsVersion_(parts);
   const vans = vanHoldings_(stockAt, user);
   const spare = surplus_(sites, moves, stockAt, printers, kitRows, countsAs_(parts));
   return {
@@ -491,8 +495,8 @@ function actionAdmin(req) {
     kits: kitsByModel_(kitRows),
     stock: stock,
     // The parts list (thousands of rows since the service manuals were imported) only when the phone's copy is out of date
-    partsVersion: partsVersion_(parts),
-    parts: req.partsVersion === partsVersion_(parts) ? undefined : partList_(parts),
+    partsVersion: version,
+    parts: req.partsVersion === version ? undefined : partList_(parts),
     unreviewedParts: parts.filter(p => !isTrue_(p.Reviewed)).length,
     newParts: parts.filter(p => !isTrue_(p.Reviewed)).map(p => ({
       family: p.Family, name: p.Name, codes: String(p.ExactCodes || ''), addedBy: p.AddedBy, addedAt: iso_(p.AddedAt)
@@ -536,7 +540,7 @@ function actionWhereIs(req) {
 /** Engineers' vans holding stock: { vans: [{ name, me }], stock: [[vanIndex, family, qty]] }, held stock only. */
 function vanHoldings_(stockAt, me) {
   const vans = [], stock = [];
-  readTable_('Users').filter(u => isTrue_(u.Active) && u.UserID && /^(engineer|admin)$/i.test(String(u.Role))).forEach(u => {
+  cachedUsers_().filter(u => u.Active && u.UserID && /^(engineer|admin)$/i.test(u.Role)).forEach(u => {
     const held = stockAt[vanId_(u)] || {};
     const lines = Object.keys(held).filter(f => held[f] > 0);
     if (!lines.length) return;
@@ -672,6 +676,7 @@ function kitsByModel_(kitRows) {
 function withLock_(fn) {
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
+  forgetAll_();   // another request may have written while this one waited
   try { return fn(); } finally { lock.releaseLock(); }
 }
 
@@ -752,7 +757,7 @@ function actionMachineMove(req) {
     const m = machineAt_(req);
     const from = siteById_(m.SiteID, false), to = siteById_(req.toSiteId, true);
     if (String(from.SiteID) === String(to.SiteID)) throw err_('bad_request', 'The machine is already at ' + to.Name + '.');
-    sheet_('Printers').getRange(m._row, col_('Printers', 'SiteID')).setValue(to.SiteID);
+    setCell_('Printers', m._row, 'SiteID', to.SiteID);
     if (req.moveKit) moved = moveKitStock_(user, m, from, to);
   });
   return { moved: moved, admin: actionAdmin(req) };
@@ -779,7 +784,7 @@ function moveKitStock_(user, machine, from, to) {
 /** Take a machine off the list (out of service). req: { session, row, model, serial } */
 function actionMachineRemove(req) {
   requireAdmin_(req);
-  withLock_(() => { const m = machineAt_(req); sheet_('Printers').deleteRow(m._row); });
+  withLock_(() => deleteRow_('Printers', machineAt_(req)._row));
   return { admin: actionAdmin(req) };
 }
 
@@ -789,10 +794,9 @@ function actionReviewPart(req) {
   if (String(user.Role).toLowerCase() !== 'admin') throw err_('forbidden', 'Admins only.');
   const part = readTable_('Parts').find(p => p.Family === String(req.family || ''));
   if (!part) throw err_('bad_request', 'That part is not in the parts list.');
-  const sh = sheet_('Parts');
   const name = String(req.name || '').trim().slice(0, 120);
-  if (name) sh.getRange(part._row, col_('Parts', 'Name')).setValue(name);
-  sh.getRange(part._row, col_('Parts', 'Reviewed')).setValue(true);
+  if (name) setCell_('Parts', part._row, 'Name', name);
+  setCell_('Parts', part._row, 'Reviewed', true);
   return { family: part.Family, name: name || part.Name };
 }
 
@@ -832,14 +836,13 @@ function actionRejectPart(req) {
     });
     appendObjects_('Movements', rows);
     onItsWay_().filter(w => w.Family === family).forEach(w => {
-      const sh = sheet_('OnItsWay');
-      if (to) sh.getRange(w._row, col_('OnItsWay', 'Part Number')).setValue(to.Family);
+      if (to) setCell_('OnItsWay', w._row, 'Part Number', to.Family);
       else {
-        sh.getRange(w._row, col_('OnItsWay', 'Status')).setValue('Cancelled: wrong code');
-        sh.getRange(w._row, col_('OnItsWay', 'Closed')).setValue(now);
+        setCell_('OnItsWay', w._row, 'Status', 'Cancelled: wrong code');
+        setCell_('OnItsWay', w._row, 'Closed', now);
       }
     });
-    sheet_('Parts').deleteRow(part._row);
+    deleteRow_('Parts', part._row);
     return qtyMoved;
   });
   return { family: family, moved: moved, admin: actionAdmin(req) };
@@ -870,11 +873,10 @@ function arrived_(waiting, family, qty, how) {
     qty -= take;
     w.Qty -= take;
     out.push({ qty: take, from: w.From });
-    const sh = sheet_('OnItsWay');
-    if (w.Qty > 0) sh.getRange(w._row, col_('OnItsWay', 'Qty')).setValue(w.Qty);
+    if (w.Qty > 0) setCell_('OnItsWay', w._row, 'Qty', w.Qty);
     else {
-      sh.getRange(w._row, col_('OnItsWay', 'Status')).setValue(how);
-      sh.getRange(w._row, col_('OnItsWay', 'Closed')).setValue(new Date());
+      setCell_('OnItsWay', w._row, 'Status', how);
+      setCell_('OnItsWay', w._row, 'Closed', new Date());
     }
   });
   return out;
@@ -950,23 +952,29 @@ function familyOf_(raw) {
 
 // ---------------------------------------------------------------- stock
 
-function movementColumns_() {
-  const sh = sheet_('Movements');
-  const last = sh.getLastRow();
-  if (last < 2) return [];
-  // Columns found by heading, so they can be moved; row holds the whole line keyed by heading
-  const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(h => key_(String(h)));
-  const alias = aliases_();
-  return sh.getRange(2, 1, last - 1, head.length).getValues().map(r => {
-    const row = {};
-    head.forEach((h, j) => { if (h) row[h] = r[j]; });
-    // Rows booked under an alternative part number count as its part
-    return { site: String(row.SiteID), family: alias[String(row.Family)] || String(row.Family), qty: Number(row.Qty) || 0, row: row };
-  });
-}
-
 // Stock is never stored: it is the sum of a site's (or van's) Movements rows. Each request reads the
 // Movements tab once and works everything out from that.
+
+/** Every Movements row: { site, family, qty, row (the whole line keyed by heading) }. Read only: kept for the request. */
+function movementColumns_() {
+  if (CACHE_ && CACHE_.moves) return CACHE_.moves;
+  const sh = sheet_('Movements');
+  const last = sh.getLastRow();
+  let out = [];
+  if (last >= 2) {
+    // Columns found by heading, so they can be moved
+    const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(h => key_(String(h)));
+    const alias = aliases_();
+    out = sh.getRange(2, 1, last - 1, head.length).getValues().map(r => {
+      const row = {};
+      head.forEach((h, j) => { if (h) row[h] = r[j]; });
+      // Rows booked under an alternative part number count as its part
+      return { site: String(row.SiteID), family: alias[String(row.Family)] || String(row.Family), qty: Number(row.Qty) || 0, row: row };
+    });
+  }
+  if (CACHE_) CACHE_.moves = out;
+  return out;
+}
 
 /** One site's or van's movements, oldest first. */
 function movementsAt_(siteId) {
@@ -1060,7 +1068,7 @@ function addExactCode_(part, exact) {
   if (codes.indexOf(exact) >= 0 || part._row === undefined) return;
   codes.push(exact);
   part.ExactCodes = codes.join(', ');
-  sheet_('Parts').getRange(part._row, col_('Parts', 'ExactCodes')).setValue(part.ExactCodes);
+  setCell_('Parts', part._row, 'ExactCodes', part.ExactCodes);   // a code of the part's own family: no new alternative number
 }
 
 // ---------------------------------------------------------------- batches (offline retries)
@@ -1090,13 +1098,17 @@ function siteFromToken_(token) {
 }
 
 function setSiteField_(site, field, value) {
-  sheet_('Sites').getRange(site._row, col_('Sites', field)).setValue(value);
+  setCell_('Sites', site._row, field, value);
 }
 
 /** 1-based column of a heading in a tab. Found by name, so columns can be moved or unused ones deleted. */
 function col_(tab, heading) {
-  const sh = sheet_(tab);
-  const head = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(h => key_(String(h).trim()));
+  let head = CACHE_ && CACHE_['head:' + tab];
+  if (!head) {
+    const sh = sheet_(tab);
+    head = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(h => key_(String(h).trim()));
+    if (CACHE_) CACHE_['head:' + tab] = head;
+  }
   const i = head.indexOf(key_(heading));
   if (i < 0) throw err_('setup', 'The "' + tab + '" tab has no "' + heading + '" column. Run setup to add it back.');
   return i + 1;
@@ -1104,9 +1116,8 @@ function col_(tab, heading) {
 
 /** Gives every named site an ID, a QR token and Active=true where missing. Returns the Sites rows, filled in. */
 function ensureSiteTokens_() {
-  const sh = sheet_('Sites');
   const sites = readTable_('Sites');
-  const fill = (s, field, value) => { s[field] = value; sh.getRange(s._row, col_('Sites', field)).setValue(value); };
+  const fill = (s, field, value) => { s[field] = value; setCell_('Sites', s._row, field, value); };
   sites.forEach(s => {
     if (!s.Name) return;
     if (!s.SiteID) fill(s, 'SiteID', 'S' + String(s._row - 1).padStart(4, '0'));
@@ -1136,30 +1147,32 @@ function pinHash_(pin) {
  * Changes made in the Users tab show up within USERS_CACHE_SECONDS, or at once after a failed PIN.
  */
 function cachedUsers_(refresh) {
+  if (!refresh && CACHE_ && CACHE_.users) return CACHE_.users;
   const cache = CacheService.getScriptCache();
   const hit = refresh ? null : cache.get('users:v1');
-  if (hit) return JSON.parse(hit);
-  const users = readTable_('Users').map(u => ({
-    UserID: String(u.UserID), Name: String(u.Name), Role: String(u.Role).toLowerCase(), PinHash: String(u.PinHash || ''), Active: isTrue_(u.Active),
-    Email: String(u.Email || ''), Postcode: String(u.Postcode || ''), ByBox: String(u.ByBox || '')
-  }));
-  cache.put('users:v1', JSON.stringify(users), USERS_CACHE_SECONDS);
+  let users = hit ? JSON.parse(hit) : null;
+  if (!users) {
+    users = readTable_('Users').map(u => ({
+      UserID: String(u.UserID), Name: String(u.Name), Role: String(u.Role).toLowerCase(), PinHash: String(u.PinHash || ''), Active: isTrue_(u.Active),
+      Email: String(u.Email || ''), Postcode: String(u.Postcode || ''), ByBox: String(u.ByBox || '')
+    }));
+    cache.put('users:v1', JSON.stringify(users), USERS_CACHE_SECONDS);
+  }
+  if (CACHE_) CACHE_.users = users;
   return users;
 }
 
 /** Any PIN typed into the PIN column is hashed into PinHash and the plain PIN cleared. */
 function hashPendingPins_() {
-  const sh = sheet_('Users');
-  const pinCol = col_('Users', 'PIN'), hashCol = col_('Users', 'PinHash');
   let changed = 0;
   readTable_('Users').forEach(u => {
     const pin = String(u.PIN || '').trim();
     if (!pin) return;
     if (/^\d{4,8}$/.test(pin)) {
-      sh.getRange(u._row, hashCol).setValue(pinHash_(pin));
+      setCell_('Users', u._row, 'PinHash', pinHash_(pin));
       changed++;
     }
-    sh.getRange(u._row, pinCol).setValue('');
+    setCell_('Users', u._row, 'PIN', '');
   });
   if (changed) CacheService.getScriptCache().remove('users:v1');
   return changed;
@@ -1196,26 +1209,74 @@ function spreadsheet_() {
   return ss;
 }
 
+/*
+ * Reading a tab is the slow part of a request (the Parts tab alone is thousands of rows), so while doPost runs
+ * CACHE_ keeps each tab read: a request reads a tab at most once. Writes go through setCell_, deleteRow_ and
+ * appendObjects_, which keep it right, and taking the lock starts afresh, since another request may have written
+ * while this one waited. Editor functions and the daily email (CACHE_ null) always read the Sheet.
+ */
+let CACHE_ = null;
+
+function forgetAll_() {
+  if (CACHE_) CACHE_ = {};
+  ALIASES_ = null;
+}
+
+/** After rows are added or deleted: the tab is read again next time. */
+function forget_(name) {
+  if (!CACHE_) return;
+  delete CACHE_['rows:' + name];
+  if (name === 'Movements') delete CACHE_.moves;
+}
+
 function sheet_(name) {
+  const hit = CACHE_ && CACHE_['sheet:' + name];
+  if (hit) return hit;
   const sh = spreadsheet_().getSheetByName(name);
   if (!sh && name === 'Movements') throw err_('setup', 'The Movements tab is missing, so stock cannot be worked out. Restore it: Undo, or File > Version history in the Sheet.');
   if (!sh) throw err_('setup', 'The "' + name + '" tab is missing. Run Parts Tracker > Set up sheets.');
+  if (CACHE_) CACHE_['sheet:' + name] = sh;
   return sh;
 }
 
-/** Rows as objects keyed by header, each with its sheet row number in _row. Blank rows are skipped. */
+/**
+ * Rows as objects keyed by header, each with its sheet row number in _row. Blank rows are skipped.
+ * Each call gets its own copies of the rows, so changing them changes nothing else.
+ */
 function readTable_(name) {
-  const sh = sheet_(name);
-  const values = sh.getDataRange().getValues();
+  let rows = CACHE_ && CACHE_['rows:' + name];
+  if (rows) return rows.map(r => Object.assign({}, r));
+  const values = sheet_(name).getDataRange().getValues();
   const head = values[0].map(String);
-  const out = [];
+  rows = [];
   for (let i = 1; i < values.length; i++) {
     if (values[i].every(v => v === '' || v === null)) continue;
     const o = { _row: i + 1 };
     head.forEach((h, j) => { o[key_(h)] = values[i][j]; });
-    out.push(o);
+    rows.push(o);
   }
-  return out;
+  if (!CACHE_) return rows;
+  CACHE_['rows:' + name] = rows;
+  CACHE_['head:' + name] = head.map(h => key_(h));
+  return rows.map(r => Object.assign({}, r));
+}
+
+/** Writes one cell, found by row number and heading, and keeps the request's copy of the tab right. */
+function setCell_(tab, row, heading, value) {
+  sheet_(tab).getRange(row, col_(tab, heading)).setValue(value);
+  const rows = CACHE_ && CACHE_['rows:' + tab];
+  const r = rows && rows.find(x => x._row === row);
+  if (r) r[key_(heading)] = value;
+}
+
+/** Deletes a row: the rows below it move up, so the tab is read again next time. */
+function deleteRow_(tab, row) {
+  sheet_(tab).deleteRow(row);
+  forget_(tab);
+  if (tab === 'Parts') {   // its numbers may have been another part's alternatives
+    ALIASES_ = null;
+    forget_('Movements');
+  }
 }
 
 function appendObjects_(name, objects) {
@@ -1235,6 +1296,7 @@ function appendObjects_(name, objects) {
     c = end;
   }
   objects.forEach((o, i) => { o._row = start + i; });
+  forget_(name);
 }
 
 function isTrue_(v) {

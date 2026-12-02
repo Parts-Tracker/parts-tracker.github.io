@@ -1452,7 +1452,7 @@
       ['P123K4567X', nudgerName, '', '', ''],                                        // its old name, freed by the rename
       ['P124K4567X', takenName, '', '', ''],                                         // name already used
       ['P006E7927X', 'Left Lift Shaft again', '', '', ''],                           // listed twice
-      ['not a code', 'Nothing', '', '', ''], ['P222K3333X', '', '', '', '']];
+      ['not a code', 'Nothing', '', '', ''], ['P222K3333X', '', '', '', ''], ['PFMP-LCF-5940X', 'Odd Shape Filter', '', '', '']];
     imp.getRange(1, 1, impRows.length, 5).setValues(impRows);
     const partsBefore = rows('Parts').length;
     previewImportParts();
@@ -1464,11 +1464,10 @@
     check('import keeps the exact codes and the alternate counts as its main part', alt && alt.ExactCodes === 'P806E27540, P806E27541' && alt.CountsAs === 'P006E7927X', alt);
     const fr = rows('Parts').find(p => p.Family === 'P059K6158X');
     check('an existing part not ticked Rename keeps its name and codes', fr.Name === keptPart.Name && fr.ExactCodes === keptPart.ExactCodes, fr);
-    check('parts added by the old sample data are relabelled as from the manuals', keptPart.AddedBy === 'Sample' && fr.AddedBy === 'eDoc manuals', [keptPart.AddedBy, fr.AddedBy]);
     check('an existing part ticked Rename gets the new name', rows('Parts').find(p => p.Family === 'P059K5813X').Name === 'Nudger Roll (PC2/PC/OHCF C3)');
     check('a rename to a name another part already has is skipped', rows('Parts')[0].Family !== 'P053K9189X' && rows('Parts').find(p => p.Family === 'P053K9189X').Name === filterName, [filterName, takenName]);
     check('a renamed part frees its old name for a new part', added.some(p => p.Family === 'P123K4567X' && p.Name === nudgerName), added);
-    check('import skips a name already used, a repeat, a bad code and a missing name', !rows('Parts').some(p => ['P124K4567X', 'P222K3333X'].includes(p.Family)) && rows('Parts').filter(p => p.Family === 'P006E7927X').length === 1);
+    check('import skips a name already used, a repeat, a bad code, an odd-shaped code and a missing name', !rows('Parts').some(p => ['P124K4567X', 'P222K3333X', 'PFMP-LCF-5940X'].includes(p.Family)) && rows('Parts').filter(p => p.Family === 'P006E7927X').length === 1);
     const namesNow = rows('Parts').map(p => String(p.Name).toLowerCase());
     check('part names are still all different', new Set(namesNow).size === namesNow.length);
     const snapshot = JSON.stringify(rows('Parts'));
@@ -1488,77 +1487,40 @@
     check('the parts list sent to phones marks safety critical parts', sccList.find(p => p[0] === 'P333K4444X')[4] === 1 && sccList.find(p => p[0] === 'P334K4444X').length === 4);
 
     // ---- Alternative part numbers: one part, several numbers ----
+    // As on the live Sheet since the merge (2 Dec): a part lists its other numbers in ExactCodes, none has a row of its own
     appendObjects_('Parts', [
-      { Family: 'P676K9356X', Name: '2nd BTB (EC2/SC2)', ExactCodes: 'P676K9356X', Reviewed: true, AddedBy: 'T' },
-      { Family: 'P677K0760X', Name: '2nd BTB Unit (EC2/SC2)', ExactCodes: 'P677K07600', Reviewed: true, AddedBy: 'eDoc manuals', SafetyCritical: true },
-      { Family: 'P059K8898X', Name: 'T-Tra Roll 1 (Alternate) (OHCF C3/ASF) 059K8898', ExactCodes: 'P059K88980', Reviewed: true, AddedBy: 'eDoc manuals' },
-      { Family: 'P859K0358X', Name: 'T-Tra Roll 1 (Alternate) (OHCF C3/ASF) 859K0358', ExactCodes: 'P859K03580', CountsAs: 'P059K8898X', Reviewed: true, AddedBy: 'eDoc manuals' },
-      { Family: 'P130E2082X', Name: 'Invert In Gate Sensor (Alternate) (SC2/SC)', ExactCodes: '', CountsAs: 'P130E2147X', Reviewed: true, AddedBy: 'eDoc manuals' }]);
-    appendObjects_('Movements', [
+      { Family: 'P676K9356X', Name: '2nd BTB (EC2/SC2)', ExactCodes: 'P676K9356X, P064K03818, P676K93560, P677K0757X, P677K07600', Reviewed: true, AddedBy: 'T' },
+      { Family: 'P059K8898X', Name: 'T-Tra Roll 1 (OHCF C3/ASF)', ExactCodes: 'P059K88980, P859K03580', Reviewed: true, AddedBy: 'eDoc manuals' }]);
+    appendObjects_('Movements', [   // the first booked before the merge, under a number that is now an alternative
       { MovementID: 'alias-1', Timestamp: new Date(), SiteID: 'ALIAS-TEST', Family: 'P677K0760X', ExactCode: 'P677K07600', Qty: 2, Type: 'BOOK_IN', By: 'T', Role: 'engineer' },
       { MovementID: 'alias-2', Timestamp: new Date(), SiteID: 'ALIAS-TEST', Family: 'P676K9356X', ExactCode: 'P676K9356X', Qty: 1, Type: 'BOOK_IN', By: 'T', Role: 'engineer' }]);
-    const mergeTab = SpreadsheetApp.getActiveSpreadsheet().insertSheet('edoc-merge');
-    const mergeRows = [['Part Number', 'Name', 'Add codes', 'Remove rows', 'Safety critical', 'Clear counts as'],
-      ['P676K9356X', '', 'P064K03818 P676K93560 P677K0757X P677K07600', 'P677K0760X', '', ''],
-      ['P059K8898X', 'T-Tra Roll 1 (OHCF C3/ASF)', 'P859K03580', 'P859K0358X', '', ''],
-      ['P130E2082X', 'Invert In Gate Sensor (SC2/SC)', '', '', '', 'TRUE'],
-      ['P999K0000X', '', '', '', '', '']];
-    mergeTab.getRange(1, 1, mergeRows.length, 6).setValues(mergeRows);
-    ALIASES_ = null;
-    check('before merging, each number is its own part', stockAll_()['ALIAS-TEST']['P677K0760X'] === 2 && stockAll_()['ALIAS-TEST']['P676K9356X'] === 1);
-    const mPlan = mergePlan_();
-    check('merge preview: 2 rows to remove, 3 parts to update, the missing part skipped', mPlan.remove.length === 2 && mPlan.update.length === 3 && mPlan.missing.join() === 'P999K0000X' && mPlan.withStock.length === 1, [mPlan.remove.length, mPlan.update.length, mPlan.missing, mPlan.withStock]);
-    const mergePartsBefore = rows('Parts').length;
-    mergeParts();
-    const pAfter = rows('Parts'), pRow = f => pAfter.find(p => p.Family === f);
-    check('merge removes the duplicate rows and keeps the part', pAfter.length === mergePartsBefore - 2 && !pRow('P677K0760X') && !pRow('P859K0358X') && pRow('P676K9356X').Name === '2nd BTB (EC2/SC2)');
-    check('the kept part lists every number', ['P064K03818', 'P676K93560', 'P677K0757X', 'P677K07600', 'P677K0760X'].every(c => String(pRow('P676K9356X').ExactCodes).includes(c)), pRow('P676K9356X').ExactCodes);
-    check('merge renames, marks safety critical from a removed row, and clears a wrong Counts as', pRow('P059K8898X').Name === 'T-Tra Roll 1 (OHCF C3/ASF)' && isTrue_(pRow('P676K9356X').SafetyCritical) && !pRow('P130E2082X').CountsAs);
-    mergeParts();
-    check('running merge again changes nothing', rows('Parts').length === mergePartsBefore - 2 && mergePlan_().update.length === 0);
-    // Rows deleted above while it runs (2 Dec: three rows went mid-run and every delete hit the row 3 below)
-    appendObjects_('Parts', [
-      { Family: 'P501K0001X', Name: 'Shift Test Keep A', ExactCodes: '', Reviewed: true, AddedBy: 'T' },
-      { Family: 'P501K0002X', Name: 'Shift Test Gone', ExactCodes: '', Reviewed: true, AddedBy: 'T' },
-      { Family: 'P501K0003X', Name: 'Shift Test Main', ExactCodes: '', Reviewed: true, AddedBy: 'T' },
-      { Family: 'P501K0004X', Name: 'Shift Test Dup', ExactCodes: '', Reviewed: true, AddedBy: 'eDoc manuals' },
-      { Family: 'P501K0005X', Name: 'Shift Test Keep B', ExactCodes: '', Reviewed: true, AddedBy: 'T' },
-      { Family: 'P501K0006X', Name: 'Shift Test Keep C', ExactCodes: '', Reviewed: true, AddedBy: 'T' }]);
-    mergeTab.clear();
-    mergeTab.getRange(1, 1, 2, 4).setValues([['Part Number', 'Name', 'Add codes', 'Remove rows'], ['P501K0003X', 'Shift Test Main (EC)', '', 'P501K0004X']]);
-    const stalePlan = mergePlan_(), realPlan = mergePlan_;
-    const goneRow = rows('Parts').find(p => p.Family === 'P501K0002X')._row;
-    SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Parts').deleteRow(goneRow);   // someone deletes a row above
-    mergePlan_ = () => stalePlan;
-    try { mergeParts(); } finally { mergePlan_ = realPlan; }
-    const shiftLeft = rows('Parts').filter(p => /^P501K/.test(p.Family)).map(p => p.Family + ':' + p.Name);
-    check('merge never changes or deletes the wrong row when rows move while it runs', shiftLeft.join() === 'P501K0001X:Shift Test Keep A,P501K0003X:Shift Test Main (EC),P501K0005X:Shift Test Keep B,P501K0006X:Shift Test Keep C', shiftLeft);
-    // Putting parts back from a restore list: odd codes and all their numbers kept
-    const restoreTab = SpreadsheetApp.getActiveSpreadsheet().insertSheet('parts-restore');
-    restoreTab.getRange(1, 1, 3, 4).setValues([['Part Number', 'Name', 'ExactCodes', 'AddedBy'],
-      ['PFMP-LCF-5940X', 'Restore Test Vent Filter', '', 'Restored'], ['P502K0001X', 'Restore Test Blower (ASF)', 'P502K00011, P503K0002X, P503K00021', '']]);
-    importParts();
-    const rFind = f => rows('Parts').find(p => p.Family === f) || {};
-    check('a restore list brings back odd codes, the numbers and who added it', rFind('PFMP-LCF-5940X').Name === 'Restore Test Vent Filter' && rFind('PFMP-LCF-5940X').AddedBy === 'Restored' &&
-      rFind('P502K0001X').ExactCodes === 'P502K00011, P503K0002X, P503K00021' && rFind('P502K0001X').AddedBy === 'eDoc manuals', [rFind('PFMP-LCF-5940X'), rFind('P502K0001X').ExactCodes]);
-    SpreadsheetApp.getActiveSpreadsheet().deleteSheet(restoreTab);
-    // Repair list: sets the given parts exactly; names can swap within the list
-    appendObjects_('Parts', [
-      { Family: 'P504K0001X', Name: 'Fix Test Two', ExactCodes: 'P505K0001X, P505K00010', SafetyCritical: true, Reviewed: true, AddedBy: 'T' },
-      { Family: 'P504K0002X', Name: 'Fix Test One', ExactCodes: 'P504K00020', Reviewed: true, AddedBy: 'T' }]);
-    const fixTab = SpreadsheetApp.getActiveSpreadsheet().insertSheet('parts-fix');
-    fixTab.getRange(1, 1, 3, 4).setValues([['Part Number', 'Name', 'ExactCodes', 'Safety critical'],
-      ['P504K0001X', 'Fix Test One', 'P504K00011', 'FALSE'], ['P504K0002X', 'Fix Test Two', '', '']]);
-    check('repair preview: two parts to change', fixPlan_().fix.length === 2 && !fixPlan_().nameUsed.length, fixPlan_());
-    fixParts();
-    const fx = f => rows('Parts').find(p => p.Family === f) || {};
-    check('repair sets names, numbers and Safety critical exactly', fx('P504K0001X').Name === 'Fix Test One' && fx('P504K0001X').ExactCodes === 'P504K00011' && !isTrue_(fx('P504K0001X').SafetyCritical) &&
-      fx('P504K0002X').Name === 'Fix Test Two' && fx('P504K0002X').ExactCodes === 'P504K00020', [fx('P504K0001X'), fx('P504K0002X')]);
-    check('running repair again changes nothing', fixPlan_().fix.length === 0);
-    SpreadsheetApp.getActiveSpreadsheet().deleteSheet(fixTab);
-    ALIASES_ = null;
+    ALIASES_ = null;   // outside a request the alternative numbers are worked out once
     check('stock booked under an alternative number counts as its part', stockAll_()['ALIAS-TEST']['P676K9356X'] === 3 && !stockAll_()['ALIAS-TEST']['P677K0760X'], stockAll_()['ALIAS-TEST']);
     check('any alternative number gives the part', ['677K 0760X', '677K07600', 'FB064K03818', 'P676K9356X', '859K0358'].map(familyOf_).join() === 'P676K9356X,P676K9356X,P676K9356X,P676K9356X,P059K8898X');
+
+    // ---- Each request reads a tab once (CACHE_, Code.gs) ----
+    const cacheSite = rows('Sites').find(s => isTrue_(s.Active));
+    const tabReads = {}, realSheets = ['Parts', 'Settings', 'Sites', 'Movements', 'Kits'].map(n => SpreadsheetApp.getActiveSpreadsheet().getSheetByName(n));
+    realSheets.forEach(sh => { const real = sh.getDataRange, realLast = sh.getLastRow; sh._real = [real, realLast];
+      sh.getDataRange = function () { tabReads[sh.getName()] = (tabReads[sh.getName()] || 0) + 1; return real.apply(this, arguments); }; });
+    call({ action: 'bootstrap', site: cacheSite.Token, session: call({ action: 'login', site: cacheSite.Token, pin: '1111' }).session });
+    realSheets.forEach(sh => { sh.getDataRange = sh._real[0]; delete sh._real; });
+    check('a site load reads the Parts, Settings and Sites tabs once each', tabReads.Parts === 1 && tabReads.Settings === 1 && tabReads.Sites === 1, tabReads);
+    check('nothing is kept between requests', CACHE_ === null);
+    CACHE_ = {};
+    const keptSites = readTable_('Sites');
+    keptSites[0].Name = 'Changed by the caller';
+    const sitesSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Sites'), siteNameCol = col_('Sites', 'Name'), realName = rows('Sites')[0].Name;
+    check('each read gets its own copy of the rows', readTable_('Sites')[0].Name === realName);
+    sitesSheet.getRange(keptSites[0]._row, siteNameCol).setValue('Typed in the Sheet');
+    const stale = readTable_('Sites')[0].Name;
+    setCell_('Sites', keptSites[0]._row, 'Address', 'Written by the app');
+    const patched = readTable_('Sites')[0];
+    const afterLock = withLock_(() => readTable_('Sites')[0].Name);
+    CACHE_ = null;
+    sitesSheet.getRange(keptSites[0]._row, siteNameCol).setValue(realName);
+    check('within a request a tab is read once, and the app\'s own writes show at once', stale === realName && patched.Address === 'Written by the app' && patched.Name === realName, [stale, patched.Address]);
+    check('taking the lock reads the Sheet afresh', afterLock === 'Typed in the Sheet', afterLock);
 
     const admSess = call({ action: 'login', site: 'admin', pin: '9999' }).session;
     const admFull = call({ action: 'admin', session: admSess });
