@@ -150,7 +150,7 @@
   function setParts(version, list) {
     state.partsVersion = version || '';
     state.parts = new Map();
-    (list || []).forEach(([family, name, codes, countsAs]) => state.parts.set(family, { family, name, codes: String(codes || ''), countsAs: countsAs || '' }));
+    (list || []).forEach(([family, name, codes, countsAs, scc]) => state.parts.set(family, { family, name, codes: String(codes || ''), countsAs: countsAs || '', scc: !!scc }));
   }
   function loadPartsCache() {
     const c = store.get('pt_parts', null);
@@ -660,7 +660,7 @@
       const x = extraInfo(n.family);
       if (x && x.over) { feedback('extra'); flashExtra(); }
       else feedback('good');
-      toast((x && x.extra ? 'Extra, take back: ' : x && x.over ? 'Over the kit: ' : 'Added: ') + part.name, { label: 'Undo', fn: () => changeQty(n.family, -1) });
+      toast((x && x.extra ? 'Extra, take back: ' : x && x.over ? 'Over the kit: ' : 'Added: ') + part.name + (part.scc ? ' · Safety critical' : ''), { label: 'Undo', fn: () => changeQty(n.family, -1) });
       setTimeout(resumeScan, 600);
     } else {
       feedback('attention');
@@ -792,7 +792,7 @@
       const cls = [extra ? 'is-extra' : '', isFresh && !fresh.still ? (extra ? 'extra-in' : 'fresh') : ''].filter(Boolean).join(' ');
       list.append(el('li', { class: cls },
         el('div', { class: 'item-main' },
-          el('div', { class: 'item-name' }, b.name, b.isNew ? el('span', { class: 'tag' }, 'new part') : null),
+          el('div', { class: 'item-name' }, b.name, b.isNew ? el('span', { class: 'tag' }, 'new part') : null, sccTag(b.family)),
           el('div', { class: 'item-sub mono' }, b.family), extraNote(b.family)),
         el('div', { class: 'stepper' },
           el('button', { 'aria-label': 'One less', onclick: () => changeQty(b.family, -1) }, '−'),
@@ -855,7 +855,40 @@
     ]);
   }
 
+  // Safety Critical Components (SCC in the service manual): the whole unit is replaced, never taken apart
+  const SCC_TEXT = 'Safety critical (SCC): replace the whole unit. Never take it apart or replace parts inside it.';
+  function sccTag(family, parts) {
+    const p = (parts || state.parts).get(family);
+    return p && p.scc ? el('span', { class: 'tag scc', title: SCC_TEXT }, 'Safety critical') : null;
+  }
+
   // ---------- Search ----------
+  // Part names end with the machines they fit in short codes, e.g. "Suction Filter (EC2/SC2/EC/SC)". At a site, parts
+  // for that site's machines are listed first.
+  const MACHINE_CODES = [[/PC2120/, 'PC2'], [/PC1120/, 'PC'], [/EC2100/, 'EC2'], [/EC1100/, 'EC'], [/SC285/, 'SC2'], [/SC1[78]0/, 'SC'], [/E11\d\d/, 'E1136'], [/C810/, 'C810']];
+  function siteMachineCodes() {
+    const models = state.where === 'site' && state.data ? state.data.printers || [] : [];
+    const out = new Set();
+    models.forEach(m => { const s = String(m).toUpperCase().replace(/\s+/g, ''); MACHINE_CODES.forEach(([re, c]) => { if (re.test(s)) out.add(c); }); });
+    return out;
+  }
+  /** The machine codes at the end of a part name: "Pene Roll (PC2/PC/EC2)" gives PC2, PC, EC2. */
+  function partMachines(name) {
+    const m = String(name).match(/\(([^()]*)\)(?:\s+\S+)?\s*$/);
+    return m ? m[1].split('/').map(s => s.trim()) : [];
+  }
+  /** 0 = fits a machine at this site, 1 = names no machine, 2 = for other machines. */
+  function fitRank(p, codes) {
+    if (!codes.size) return 0;
+    const ms = partMachines(p.name);
+    return ms.some(c => codes.has(c)) ? 0 : ms.some(c => /^(PC2?|EC2?|SC2?|E1136|C810)$/.test(c)) ? 2 : 1;
+  }
+  /** Search hits in order: this site's machines first, then names starting with what was typed, then the list order. */
+  function rankParts(list, q, extra) {
+    const codes = siteMachineCodes(), first = String(q || '').toLowerCase().split(/\s+/)[0] || '';
+    return list.map((p, i) => ({ p, i, k: [extra ? extra(p) : 0, fitRank(p, codes), p.name.toLowerCase().startsWith(first) ? 0 : 1] }))
+      .sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.k[2] - b.k[2] || a.i - b.i).map(x => x.p);
+  }
   function searchParts(q) {
     const raw = String(q || '').toUpperCase().replace(/\s+/g, '');
     const core = raw.replace(/^(PFFB|PFB|FFB|FB|P)(?=\d)/, '');
@@ -866,9 +899,8 @@
       const codeHit = core && (p.family.slice(1).startsWith(core.slice(0, 9)) || p.codes.toUpperCase().replace(/[\s,]/g, ' ').includes(core));
       const nameHit = words.length && words.every(w => p.name.toLowerCase().includes(w));
       if (codeHit || nameHit) out.push(p);
-      if (out.length >= 30) break;
     }
-    return out;
+    return rankParts(out, q).slice(0, 30);
   }
   function openSearch(initial) {
     const input = el('input', { class: 'input', placeholder: 'Part code or name', autocomplete: 'off', value: initial || '' });
@@ -878,7 +910,7 @@
       const q = input.value.trim();
       const hits = searchParts(q);
       hits.forEach(p => results.append(el('button', { class: 'pick', onclick: () => { closeSheet(); handleCode(p.family, 'search'); } },
-        el('span', {}, el('span', { class: 'item-name' }, p.name), el('span', { class: 'item-sub mono' }, p.family)))));
+        el('span', {}, el('span', { class: 'item-name' }, p.name, sccTag(p.family)), el('span', { class: 'item-sub mono' }, p.family)))));
       const n = C.normalise(q);
       if (q && !n.warning && !state.parts.get(n.family)) {
         results.append(el('button', { class: 'pick', onclick: () => { closeSheet(); confirmNewPart(n, 'search'); } },
@@ -907,7 +939,7 @@
     state.basket.forEach(b => {
       const li = el('li', {},
         el('div', { class: 'item-main' },
-          el('div', { class: 'item-name' }, b.name, b.isNew ? el('span', { class: 'tag' }, 'new part') : null),
+          el('div', { class: 'item-name' }, b.name, b.isNew ? el('span', { class: 'tag' }, 'new part') : null, sccTag(b.family)),
           el('div', { class: 'item-sub mono' }, b.family + (mode === 'COUNT' ? ' · on record: ' + (stock[b.family] || 0) : '')), extraNote(b.family)),
         el('div', { class: 'qty' }, b.qty));
       if (mode === 'USED') {
@@ -1027,6 +1059,8 @@
     }[mode]), el('ul', {}, notHeld.map(t => el('li', {}, t))));
     if (kitShort.length) box.append(el('p', {}, 'This leaves the site\'s Up Time Kit short:'), el('ul', {}, kitShort.map(t => el('li', {}, t))),
       el('p', {}, 'If a part came for a breakdown and was never booked in here, go back and book it in first, then take it.'));
+    const scc = (mode === 'USED' || mode === 'CUSTOMER_FITTED') ? state.basket.filter(b => (state.parts.get(b.family) || {}).scc) : [];
+    if (scc.length) box.append(el('p', { class: 'scc-note' }, SCC_TEXT), el('ul', {}, scc.map(b => el('li', {}, b.name))));
     box.hidden = !box.children.length;
   }
 
@@ -1628,13 +1662,15 @@
       if (!where) return;
       const q = input.value.trim();
       if (!q) { results.append(el('p', { class: 'muted' }, "Type a part code or name. Engineers' vans are listed first, then sites.")); return; }
-      const parts = matchParts(state.parts, q).slice(0, 8);
+      // Parts someone holds come first, then (at a site) the ones for its machines
+      const held = new Set(where.vanStock.concat(where.siteStock).map(l => l[1]));
+      const parts = rankParts(matchParts(state.parts, q), q, p => held.has(p.family) ? 0 : 1).slice(0, 8);
       if (!parts.length) { results.append(el('p', { class: 'muted' }, 'No matching parts.')); return; }
       parts.forEach(p => {
         const vans = where.vanStock.filter(l => l[1] === p.family).map(l => ({ v: where.vans[l[0]], qty: l[2] })).sort((a, b) => b.qty - a.qty);
         const sites = where.siteStock.filter(l => l[1] === p.family).map(l => ({ s: where.sites[l[0]], qty: l[2] })).sort((a, b) => b.qty - a.qty);
         const card = el('div', { class: 'card part-card' }, el('div', { class: 'part-head' },
-          el('div', { class: 'item-main' }, el('div', { class: 'item-name' }, p.name), el('div', { class: 'item-sub mono' }, p.family))));
+          el('div', { class: 'item-main' }, el('div', { class: 'item-name' }, p.name, sccTag(p.family)), el('div', { class: 'item-sub mono' }, p.family))));
         if (vans.length) {
           card.append(el('p', { class: 'holders-head' }, "Engineers' vans"), el('ul', { class: 'list' }, vans.map(h =>
             el('li', {}, el('div', { class: 'item-main' }, el('div', { class: 'item-name' }, h.v.me ? 'You' : h.v.name)), el('div', { class: 'qty' }, h.qty)))));
@@ -1784,7 +1820,7 @@
     $('adminSummary').textContent = admin.data ? '' : 'Loading…';
     $('adminUpdating').hidden = !admin.data;   // a saved copy is showing: say it is being brought up to date
     try {
-      const r = await api({ action: 'admin', session: state.session });
+      const r = await api({ action: 'admin', session: state.session, partsVersion: adminPartsVersion() });
       if (!r.ok) { $('adminSummary').textContent = r.error; if (r.code === 'session' || r.code === 'forbidden') askPin(loadAdmin, 'Admin sign in'); return; }
       applyAdmin(r);
     } catch (e) {
@@ -1793,11 +1829,16 @@
     } finally { $('adminUpdating').hidden = true; }
   }
 
+  /** The version of the parts list the dashboard already has, so the server only sends it again when it has changed. */
+  const adminPartsVersion = () => (admin.data && admin.data.parts && admin.data.partsVersion) || undefined;
+
   /** Takes in a full set of dashboard data (from loading, or returned by a change) and redraws. */
   function applyAdmin(r, fromSaved) {
+      // No parts list in the reply: ours is still up to date, so keep it
+      if (!r.parts && admin.data && admin.data.parts) { r.parts = admin.data.parts; r.partsVersion = admin.data.partsVersion; }
       if (!fromSaved) { const keep = Object.assign({}, r); delete keep.ok; store.set('pt_admin', keep); }
       admin.data = r;
-      admin.parts = new Map((r.parts || []).map(([family, name, codes, countsAs]) => [family, { family, name, codes: String(codes || ''), countsAs: countsAs || '' }]));
+      admin.parts = new Map((r.parts || []).map(([family, name, codes, countsAs, scc]) => [family, { family, name, codes: String(codes || ''), countsAs: countsAs || '', scc: !!scc }]));
       admin.byFamily = new Map();
       admin.bySite = r.sites.map(() => []);
       (r.stock || []).forEach(([si, family, qty]) => {
@@ -2111,7 +2152,7 @@
         || (below ? 'Below zero at ' + below + (below === 1 ? ' site' : ' sites') + ': needs a count' : 'Not held anywhere');
       const card = el('div', { class: 'card part-card' },
         el('div', { class: 'part-head' },
-          el('div', { class: 'item-main' }, el('div', { class: 'item-name' }, p.name), el('div', { class: 'item-sub mono' }, p.family)),
+          el('div', { class: 'item-main' }, el('div', { class: 'item-name' }, p.name, sccTag(p.family, admin.parts)), el('div', { class: 'item-sub mono' }, p.family)),
           el('div', { class: 'part-total' + (held || vans.length ? '' : below ? ' below' : ' none') }, summary)));
       if (vans.length) {
         card.append(el('p', { class: 'holders-head' }, "Engineers' vans"),
@@ -2201,7 +2242,7 @@
     if (button) { button.disabled = true; button.dataset.label = button.textContent; button.textContent = 'Saving…'; }
     errBox.hidden = true;
     try {
-      const r = await api(Object.assign({ session: state.session }, req));
+      const r = await api(Object.assign({ session: state.session, partsVersion: adminPartsVersion() }, req));
       if (!r.ok) throw Object.assign(new Error(r.error), { code: r.code });
       admin.qrBuilt = false;
       applyAdmin(r.admin);

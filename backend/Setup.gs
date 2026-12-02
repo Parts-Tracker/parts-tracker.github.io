@@ -164,7 +164,7 @@ function logKitPlan_(plan, preview) {
 /** Shows what archiveMovements would do, without changing anything. */
 // ---- Parts from the eDoc service manuals (or any list of parts) ----
 // Upload the list as a new tab (File > Import > Upload > Insert new sheet) with the headings Part Number, Name and,
-// if wanted, ExactCodes, Counts as and Rename. Run previewImportParts to see what would happen, then importParts.
+// if wanted, ExactCodes, Counts as, Safety critical and Rename. Run previewImportParts to see what would happen, then importParts.
 // A part already on the Parts tab keeps its name unless its row has Rename = TRUE.
 
 const IMPORT_TABS = ['Import', 'edoc-parts-import'];
@@ -187,11 +187,16 @@ function importParts() {
     const plan = importPartsPlan_();
     const now = new Date();
     const sh = sheet_('Parts'), nameCol = col_('Parts', 'Name'), byCol = col_('Parts', 'AddedBy');
+    let sccCol = 0;
+    if (plan.add.some(p => p.scc) || plan.flag.length) {
+      try { sccCol = col_('Parts', 'Safety critical'); } catch (e) { throw new Error('The Parts tab has no "Safety critical" column yet. Run Parts Tracker > Set up sheets first, then run this again.'); }
+    }
     plan.rename.forEach(r => sh.getRange(r.row, nameCol).setValue(r.to));
     plan.relabel.forEach(r => sh.getRange(r.row, byCol).setValue(IMPORT_BY));
-    appendObjects_('Parts', plan.add.map(p => ({ Family: p.family, Name: p.name, ExactCodes: p.exact, CountsAs: p.countsAs, Reviewed: true, AddedBy: IMPORT_BY, AddedAt: now })));
+    plan.flag.forEach(r => sh.getRange(r.row, sccCol).setValue(true));
+    appendObjects_('Parts', plan.add.map(p => ({ Family: p.family, Name: p.name, ExactCodes: p.exact, CountsAs: p.countsAs, SafetyCritical: p.scc ? true : undefined, Reviewed: true, AddedBy: IMPORT_BY, AddedAt: now })));
     logImportPlan_(plan);
-    console.log(plan.add.length + ' part(s) added, ' + plan.rename.length + ' renamed, ' + plan.relabel.length + ' relabelled. You can delete the import tab now.');
+    console.log(plan.add.length + ' part(s) added, ' + plan.rename.length + ' renamed, ' + plan.relabel.length + ' relabelled, ' + plan.flag.length + ' existing marked safety critical. You can delete the import tab now.');
   });
 }
 
@@ -202,7 +207,7 @@ function importPartsPlan_() {
   const parts = readTable_('Parts');
   const have = {}, names = {};   // names: lower-case name -> the part number using it
   parts.forEach(p => { const f = normaliseCode(p.Family).family; have[f] = p; names[String(p.Name).trim().toLowerCase()] = f; });
-  const plan = { tab: tab.getName(), rows: rows.length, add: [], rename: [], relabel: [], already: 0, badCode: [], noName: [], nameUsed: [], repeated: 0 };
+  const plan = { tab: tab.getName(), rows: rows.length, add: [], rename: [], relabel: [], flag: [], already: 0, badCode: [], noName: [], nameUsed: [], repeated: 0 };
   const seen = {};
   // Existing parts first, so a renamed part's old name is free for the rest
   rows.forEach(r => {
@@ -210,6 +215,7 @@ function importPartsPlan_() {
     if (!p || n.warning || seen[n.family]) return;
     seen[n.family] = true;
     if (String(p.AddedBy).trim() === 'Sample') plan.relabel.push({ row: p._row, family: n.family });
+    if (isTrue_(r.SafetyCritical) && !isTrue_(p.SafetyCritical)) plan.flag.push({ row: p._row, family: n.family });
     const from = String(p.Name).trim();
     if (!isTrue_(r.Rename) || !name || name === from) { plan.already++; return; }
     const user = names[name.toLowerCase()];
@@ -227,7 +233,7 @@ function importPartsPlan_() {
     seen[n.family] = true; names[name.toLowerCase()] = n.family;
     const exact = String(r.ExactCodes || '').split(/[\s,]+/).filter(Boolean).map(c => normaliseCode(c).exact).filter(c => normaliseCode(c).family === n.family);
     const to = normaliseCode(r.CountsAs).family;
-    plan.add.push({ family: n.family, name: name.slice(0, 120), exact: exact.join(', '), countsAs: to && to !== n.family ? to : '' });
+    plan.add.push({ family: n.family, name: name.slice(0, 120), exact: exact.join(', '), countsAs: to && to !== n.family ? to : '', scc: isTrue_(r.SafetyCritical) });
   });
   return plan;
 }
@@ -236,6 +242,7 @@ function logImportPlan_(p) {
   console.log('Import tab "' + p.tab + '": ' + p.rows + ' row(s).');
   console.log(p.add.length + ' new part(s) to add' + (p.add.length ? ', e.g. ' + p.add.slice(0, 3).map(a => a.family + ' ' + a.name).join('; ') : '') + '.');
   console.log(p.rename.length + ' existing part(s) to rename' + (p.rename.length ? ', e.g. ' + p.rename.slice(0, 3).map(r => r.from + ' -> ' + r.to).join('; ') : '') + '.');
+  if (p.add.some(a => a.scc) || p.flag.length) console.log((p.add.filter(a => a.scc).length + p.flag.length) + ' part(s) will be marked Safety critical (' + p.flag.length + ' of them already on the Parts tab).');
   if (p.relabel.length) console.log(p.relabel.length + ' part(s) added by the old sample data to relabel as "' + IMPORT_BY + '": ' + p.relabel.map(r => r.family).join(', '));
   console.log(p.already + ' already on the Parts tab with their name kept.' + (p.repeated ? ' ' + p.repeated + ' listed twice (used once).' : ''));
   if (p.nameUsed.length) console.log('Skipped, name already used by another part (' + p.nameUsed.length + '): ' + p.nameUsed.slice(0, 20).join('; '));

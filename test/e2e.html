@@ -686,11 +686,14 @@
     const vv = window.visualViewport, kbH = Math.min(300, innerHeight - 200);
     Object.defineProperty(vv, 'height', { configurable: true, get: () => innerHeight - kbH });
     Object.defineProperty(vv, 'offsetTop', { configurable: true, get: () => 0 });
+    // Measure where the sheet ends up: jump its slide-up to the end (headless Chromium may draw no frames, so it would never move)
+    const sheetSettled = async () => { await sleep(80); $('sheet').getAnimations().forEach(a => { try { a.finish(); } catch (e) {} }); };
     vv.dispatchEvent(new Event('resize'));
-    await Promise.race([Promise.all($('sheet').getAnimations().map(a => a.finished)), sleep(1500)]);   // let the sheet finish rising before measuring it (never hang on an endless animation)
+    await sheetSettled();
     const withKb = $('sheet').getBoundingClientRect();
-    check('sheet sits 32px above the keyboard and fits the space left', Math.abs(withKb.bottom - (innerHeight - kbH - 32)) < 2 && withKb.top >= 0, [withKb.top, withKb.bottom, innerHeight, kbH]);
+    check('sheet sits 32px above the keyboard and fits the space left', Math.abs(withKb.bottom - (innerHeight - kbH - 32)) < 2 && withKb.top >= 0, [withKb.top, withKb.bottom, innerHeight, kbH, getComputedStyle($('sheet')).transform]);
     delete vv.height; delete vv.offsetTop; vv.dispatchEvent(new Event('resize'));
+    await sheetSettled();
     check('sheet back at the bottom when the keyboard closes', Math.abs($('sheet').getBoundingClientRect().bottom - innerHeight) < 2);
     $('sheetBody').querySelector('.pick').click();
     check('switched to the chosen site in the same tab', await waitFor(() => visible('view-home') && $('siteName').textContent === 'Demo Graphics Ltd'), $('siteName').textContent);
@@ -1459,6 +1462,48 @@
     importParts();
     check('running the import again changes nothing', JSON.stringify(rows('Parts')) === snapshot);
     const bootAfter = call({ action: 'bootstrap', site: rows('Sites').find(s => isTrue_(s.Active)).Token });
+    // ---- Safety critical parts (SCC in the manuals) ----
+    setupSheets_();
+    check('setup adds the Safety critical column to Parts', !!col_('Parts', 'Safety critical'));
+    const imp2 = SpreadsheetApp.getActiveSpreadsheet().insertSheet('Import');
+    const imp2Rows = [['Part Number', 'Name', 'Safety critical'], ['P806E2754X', 'Left Lift Shaft (Alternate) (EC2/SC2)', 'TRUE'], ['P333K4444X', 'Safety Motor (EC)', 'TRUE'], ['P334K4444X', 'Plain Bracket (EC)', '']];
+    imp2.getRange(1, 1, imp2Rows.length, 3).setValues(imp2Rows);
+    importParts();
+    const sccRow = f => rows('Parts').find(p => p.Family === f) || {};
+    check('import marks new and existing parts Safety critical', isTrue_(sccRow('P333K4444X').SafetyCritical) && isTrue_(sccRow('P806E2754X').SafetyCritical) && !isTrue_(sccRow('P334K4444X').SafetyCritical));
+    const sccList = partList_(rows('Parts'));
+    check('the parts list sent to phones marks safety critical parts', sccList.find(p => p[0] === 'P333K4444X')[4] === 1 && sccList.find(p => p[0] === 'P334K4444X').length === 4);
+
+    // ---- The admin dashboard only gets the parts list when it has changed ----
+    const admSess = call({ action: 'login', site: 'admin', pin: '9999' }).session;
+    const admFull = call({ action: 'admin', session: admSess });
+    const admSame = call({ action: 'admin', session: admSess, partsVersion: admFull.partsVersion });
+    const admOld = call({ action: 'admin', session: admSess, partsVersion: 'old' });
+    check('admin data leaves out the parts list when the phone has the latest', admFull.parts.length > 0 && admFull.partsVersion && !admSame.parts && admOld.parts.length === admFull.parts.length, [admFull.partsVersion, !!admSame.parts]);
+    A.openAdmin();
+    await waitFor(() => A.admin.data && A.admin.parts.size > 0 && $('adminUpdating').hidden);
+    await sleep(300);
+    const sizeFirst = A.admin.parts.size;
+    A.openAdmin();
+    await sleep(300);
+    await waitFor(() => $('adminUpdating').hidden);
+    check('the dashboard keeps its parts list when the server leaves it out', A.admin.parts.size === sizeFirst && sizeFirst > 0 && A.admin.parts.get('P333K4444X').scc === true, [sizeFirst, A.admin.parts.size]);
+
+    // ---- Search: at a site, parts for its machines first ----
+    const keepWhere = A.state.where, keepData = A.state.data;
+    A.state.parts.set('P900K0001X', { family: 'P900K0001X', name: 'Zeta Test Roll (PC2/PC)', codes: '', countsAs: '' });
+    A.state.parts.set('P900K0002X', { family: 'P900K0002X', name: 'Zeta Test Roll (EC2/SC2/EC/SC)', codes: '', countsAs: '' });
+    A.state.parts.set('P900K0003X', { family: 'P900K0003X', name: 'Zeta Test Roll', codes: '', countsAs: '' });
+    A.state.where = 'site'; A.state.data = Object.assign({}, keepData, { printers: ['EC1100'] });
+    const atEc = A.searchParts('zeta test').map(p => p.family);
+    A.state.data = Object.assign({}, keepData, { printers: ['PC1120'] });
+    const atPc = A.searchParts('zeta test').map(p => p.family);
+    A.state.where = 'van';
+    const inVan = A.searchParts('zeta test').map(p => p.family);
+    check('search lists parts for the site\'s machines first, then unlabelled, then other machines', atEc.join() === 'P900K0002X,P900K0003X,P900K0001X' && atPc.join() === 'P900K0001X,P900K0003X,P900K0002X', [atEc, atPc]);
+    check('in the van, search keeps the list order', inVan.join() === 'P900K0001X,P900K0002X,P900K0003X', inVan);
+    ['P900K0001X', 'P900K0002X', 'P900K0003X'].forEach(f => A.state.parts.delete(f));
+    A.state.where = keepWhere; A.state.data = keepData;
     check('imported parts reach the phone, the alternate counting as its main part', (bootAfter.parts || []).some(p => p[0] === 'P806E2754X' && p[3] === 'P006E7927X'), (bootAfter.parts || []).filter(p => /P806E2754X/.test(p[0])));
   } catch (e) {
     check('test run crashed', false, String(e && e.stack || e));

@@ -340,6 +340,7 @@ button.danger:disabled { opacity: 0.6; }
 .hero { position: relative; }
 .hero-change { min-height: 36px; margin-top: 12px; }
 #nositeChoose { margin-top: 10px; }
+.tag.scc { border-color: var(--bad); color: var(--bad); font-weight: 600; white-space: nowrap; }
 .tag.current { border-color: var(--accent); color: var(--accent-strong); }
 
 /* "Updating…": shown on a saved copy while the latest figures load */

@@ -15,7 +15,7 @@ const SHEET_ID = '';
 
 // Column headings as people see them in the Sheet -> the name the code uses.
 // "Part Number" holds the family code (e.g. P053K0667X); sheets made before the rename still say "Family".
-const HEADER_KEYS = { 'Part Number': 'Family', 'No kit': 'NoKit', 'Counts as': 'CountsAs' };
+const HEADER_KEYS = { 'Part Number': 'Family', 'No kit': 'NoKit', 'Counts as': 'CountsAs', 'Safety critical': 'SafetyCritical' };
 // Headings are matched ignoring case and spaces, so "No Kit" or "No kit " still work
 const HEADER_KEYS_LOOSE = {};
 Object.keys(HEADER_KEYS).forEach(h => { HEADER_KEYS_LOOSE[h.toLowerCase().replace(/\s+/g, '')] = HEADER_KEYS[h]; });
@@ -27,7 +27,9 @@ const noKit_ = p => { const v = String(p.NoKit == null ? '' : p.NoKit).trim(); r
 const SHEETS = {
   Sites: ['SiteID', 'Name', 'Address', 'Postcode', 'Token', 'Active', 'LastCount'],   // no customer contact details are kept
   Printers: ['SiteID', 'Model', 'Serial', 'No kit'],   // No kit TRUE: a machine with no Up Time Kit (e.g. a training machine)
-  Parts: ['Part Number', 'Name', 'ExactCodes', 'Cost', 'Reviewed', 'AddedBy', 'AddedAt', 'Counts as'],   // Counts as: another part number this one can stand in for in a kit
+  // Counts as: another part number this one can stand in for in a kit. Safety critical: an SCC part in the service
+  // manual (replace the whole unit, never take it apart)
+  Parts: ['Part Number', 'Name', 'ExactCodes', 'Cost', 'Reviewed', 'AddedBy', 'AddedAt', 'Counts as', 'Safety critical'],
   Users: ['UserID', 'Name', 'Role', 'PIN', 'PinHash', 'Active', 'Email', 'Postcode', 'ByBox'],   // last three fill the van order form
   Movements: ['MovementID', 'Timestamp', 'SiteID', 'Part Number', 'ExactCode', 'Qty', 'Type', 'JobNo', 'By', 'Role', 'Device', 'Note', 'BatchID', 'Source'],
   Kits: ['Model', 'Part Number', 'Qty', 'Name'],   // Name is a lookup from the Parts tab, filled in by setup
@@ -486,7 +488,9 @@ function actionAdmin(req) {
     models: knownModels_(printers, kitRows),
     kits: kitsByModel_(kitRows),
     stock: stock,
-    parts: partList_(parts),
+    // The parts list (thousands of rows since the service manuals were imported) only when the phone's copy is out of date
+    partsVersion: partsVersion_(parts),
+    parts: req.partsVersion === partsVersion_(parts) ? undefined : partList_(parts),
     unreviewedParts: parts.filter(p => !isTrue_(p.Reviewed)).length,
     newParts: parts.filter(p => !isTrue_(p.Reviewed)).map(p => ({
       family: p.Family, name: p.Name, codes: String(p.ExactCodes || ''), addedBy: p.AddedBy, addedAt: iso_(p.AddedAt)
@@ -986,14 +990,14 @@ function partNames_(parts) {
 }
 
 function partsVersion_(parts) {
-  const text = parts.map(p => p.Family + '|' + p.Name + '|' + p.ExactCodes + '|' + (p.CountsAs || '')).join('\n');
+  const text = parts.map(p => p.Family + '|' + p.Name + '|' + p.ExactCodes + '|' + (p.CountsAs || '') + (isTrue_(p.SafetyCritical) ? '|SCC' : '')).join('\n');
   return hex_(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, text, Utilities.Charset.UTF_8));
 }
 
-/** The parts list for the app: [family, name, exact codes, the kit part it counts as ('' if none)]. */
+/** The parts list for the app: [family, name, exact codes, the kit part it counts as ('' if none), 1 if safety critical]. */
 function partList_(parts) {
   const as = countsAs_(parts);
-  return parts.map(p => [p.Family, p.Name, String(p.ExactCodes || ''), as[p.Family] || '']);
+  return parts.map(p => { const r = [p.Family, p.Name, String(p.ExactCodes || ''), as[p.Family] || '']; if (isTrue_(p.SafetyCritical)) r.push(1); return r; });
 }
 
 /**
