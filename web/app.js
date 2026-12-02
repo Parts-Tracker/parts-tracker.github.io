@@ -2423,6 +2423,32 @@
     document.querySelectorAll('.qr-card.solo').forEach(c => c.classList.remove('solo'));
   }
 
+  /**
+   * A site's QR code with the FUJIFILM wordmark from the header in the middle (the words under it would be too small to
+   * read). Error correction Q still reads with a quarter of the code damaged. The wordmark's white panel covers about
+   * 9%, in whole squares, which leaves as much spare as the plain codes had (M, 15%). H would leave more spare, but
+   * makes a denser code that read worse in blur tests.
+   */
+  const QR_WORD = { x: 1.7, y: 0.9, w: 176.5, h: 29.6 };   // the wordmark's outline, in the header logo's units
+  function qrSvg(url) {
+    const qr = qrcode(0, 'Q'); qr.addData(url); qr.make();
+    const n = qr.getModuleCount();   // always odd, so an odd-sized panel sits exactly in the middle
+    const word = document.querySelector('.brand .logo .logo-word');
+    let w = Math.round(n * 0.5); if (w % 2 === 0) w++;
+    const scale = (w - 2) / QR_WORD.w;   // a module of white each side of the wordmark
+    let h = Math.ceil(QR_WORD.h * scale + 2); if (h % 2 === 0) h++;
+    const x0 = (n - w) / 2, y0 = (n - h) / 2;
+    const covered = (r, c) => word && r >= y0 && r < y0 + h && c >= x0 && c < x0 + w;
+    let d = '';
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c) && !covered(r, c)) d += 'M' + c + ' ' + r + 'h1v1h-1z';
+    const logo = word ? '<g class="qr-logo" fill="#000" transform="translate(' + n / 2 + ' ' + n / 2 + ') scale(' + scale.toFixed(5) + ') translate(' +
+      -(QR_WORD.x + QR_WORD.w / 2) + ' ' + -(QR_WORD.y + QR_WORD.h / 2) + ')">' + word.innerHTML + '</g>' : '';
+    const q = 1;   // the white edge round the code (the card's padding adds more)
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + -q + ' ' + -q + ' ' + (n + 2 * q) + ' ' + (n + 2 * q) + '" role="img" aria-label="QR code">' +
+      '<rect x="' + -q + '" y="' + -q + '" width="' + (n + 2 * q) + '" height="' + (n + 2 * q) + '" fill="#fff"/>' +
+      '<path d="' + d + '" fill="#000" shape-rendering="crispEdges"/>' + logo + '</svg>';
+  }
+
   function renderQr() {
     if (admin.qrBuilt || !admin.data) return;
     const grid = $('qrGrid'); grid.textContent = '';
@@ -2438,8 +2464,7 @@
         el('label', { class: 'qr-tick' }, tick, 'Include in Print selected'),
         el('button', { class: 'small', onclick: () => printOne(card) }, 'Print this one')));
       if (window.qrcode) {
-        const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
-        const holder = el('div', {}); holder.innerHTML = qr.createSvgTag(4, 2);
+        const holder = el('div', {}); holder.innerHTML = qrSvg(url);
         card.append(holder);
       }
       card.append(

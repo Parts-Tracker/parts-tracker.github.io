@@ -1155,6 +1155,18 @@
     check('QR tab shows a card per site', await waitFor(() => $('qrGrid').querySelectorAll('.qr-card svg').length === 2));
     const link = [...$('qrGrid').querySelectorAll('.qr-card a')].map(a => a.getAttribute('href')).find(h => h.includes(site.Token)) || '';
     check('QR link opens the site', link.endsWith('?s=' + site.Token), link);
+    // The FUJIFILM wordmark sits in the middle of each code, and the code still reads, with the app's own reader
+    const qrCard = [...$('qrGrid').querySelectorAll('.qr-card')].find(c => c.querySelector('a').getAttribute('href') === link);
+    const qrLogo = qrCard.querySelector('svg .qr-logo');
+    check('QR codes carry the FUJIFILM wordmark (with its red mark), not the words under it', qrLogo && qrLogo.querySelectorAll('path').length === 9 && !!qrLogo.querySelector('path[fill="#FB0020"]'));
+    const qrRead = async (svgEl, size) => {
+      const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgEl.outerHTML); await img.decode();
+      const cv = document.createElement('canvas'); cv.width = cv.height = size + 60;
+      const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 30, 30, size, size);
+      try { return new ZXing.QRCodeReader().decode(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(cv))), new Map([[ZXing.DecodeHintType.TRY_HARDER, true]])).getText(); } catch (e) { return String(e); }
+    };
+    const qrReads = await Promise.all([...$('qrGrid').querySelectorAll('.qr-card')].map(async c => [await qrRead(c.querySelector('svg'), 300), new URL(c.querySelector('a').getAttribute('href'), location.href).href]));
+    check('every QR code with the wordmark reads back as its site link', qrReads.length === 2 && qrReads.every(([got, want]) => got === want), qrReads);
     const tick = $('qrGrid').querySelector('.qr-card input');
     tick.click();
     check('unticked site is left out of the print', tick.closest('.qr-card').classList.contains('skip'));
