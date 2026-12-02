@@ -365,6 +365,77 @@ function logMergePlan_(p) {
   if (p.missing.length) console.log('Not on the Parts tab, skipped: ' + p.missing.slice(0, 30).join(', '));
 }
 
+// ---- Repairing parts: set given parts' Name, ExactCodes and Safety critical exactly ----
+// Upload the list as a tab called parts-fix (headings Part Number, Name, ExactCodes, Safety critical; a blank Name
+// keeps the name, Safety critical TRUE or FALSE sets it, blank keeps it). previewFixParts, then fixParts.
+
+function previewFixParts() {
+  logFixPlan_(fixPlan_());
+  console.log('Nothing has been changed. Run fixParts to do it.');
+}
+
+function fixParts() {
+  withLock_(() => {
+    const plan = fixPlan_();
+    const sh = sheet_('Parts'), famCol = col_('Parts', 'Part Number');
+    const sccCol = plan.fix.some(x => x.scc !== null) ? col_('Parts', 'Safety critical') : 0;
+    const missed = [];
+    plan.fix.forEach(x => {
+      // The row must still hold that part; if rows have moved, find it again
+      let r = x.row;
+      if (normaliseCode(sh.getRange(r, famCol).getValue()).family !== x.family) {
+        const fams = sh.getRange(1, famCol, sh.getLastRow(), 1).getValues();
+        r = 0;
+        for (let i = 1; i < fams.length; i++) if (normaliseCode(fams[i][0]).family === x.family) { r = i + 1; break; }
+      }
+      if (!r) { missed.push(x.family); return; }
+      if (x.name) sh.getRange(r, col_('Parts', 'Name')).setValue(x.name);
+      if (x.codes !== null) sh.getRange(r, col_('Parts', 'ExactCodes')).setValue(x.codes);
+      if (x.scc !== null) sh.getRange(r, sccCol).setValue(x.scc);
+    });
+    ALIASES_ = null;
+    logFixPlan_(plan);
+    console.log('Done: ' + (plan.fix.length - missed.length) + ' part(s) fixed.' + (missed.length ? ' Not found: ' + missed.join(', ') : '') + ' You can delete the parts-fix tab now.');
+  });
+}
+
+function fixPlan_() {
+  const tab = spreadsheet_().getSheetByName('parts-fix');
+  if (!tab) throw new Error('No parts-fix tab. Upload parts-fix.csv with File > Import > Upload > Insert new sheet(s), then run this again.');
+  const rows = readTable_('parts-fix'), parts = readTable_('Parts');
+  const byFamily = {}, names = {};
+  parts.forEach(p => { byFamily[normaliseCode(p.Family).family] = p; names[String(p.Name).trim().toLowerCase()] = normaliseCode(p.Family).family; });
+  const plan = { rows: rows.length, fix: [], missing: [], nameUsed: [] };
+  // Names given here replace the old ones, so a name may move from one part to another within the list
+  rows.forEach(r => { const p = byFamily[normaliseCode(r.Family).family]; if (p && String(r.Name || '').trim()) delete names[String(p.Name).trim().toLowerCase()]; });
+  rows.forEach(r => {
+    const f = normaliseCode(r.Family).family, p = byFamily[f];
+    if (!p) { plan.missing.push(f); return; }
+    let name = String(r.Name || '').trim();
+    if (name) {
+      if (names[name.toLowerCase()] && names[name.toLowerCase()] !== f) { plan.nameUsed.push(f + ' ' + name); name = ''; }
+      else names[name.toLowerCase()] = f;
+    }
+    if (name === String(p.Name).trim()) name = '';
+    const codes = r.ExactCodes === undefined || String(r.ExactCodes).trim() === '' ? null :
+      String(r.ExactCodes).split(/[\s,]+/).filter(Boolean).map(c => normaliseCode(c).exact).join(', ');
+    const sccText = String(r.SafetyCritical === undefined ? '' : r.SafetyCritical).trim();
+    const scc = sccText === '' ? null : isTrue_(sccText);
+    const x = { row: p._row, family: f, from: p.Name, name: name, codes: codes === String(p.ExactCodes || '') ? null : codes,
+      scc: scc === null || scc === isTrue_(p.SafetyCritical) ? null : scc };
+    if (x.name || x.codes !== null || x.scc !== null) plan.fix.push(x);
+  });
+  return plan;
+}
+
+function logFixPlan_(p) {
+  console.log('parts-fix tab: ' + p.rows + ' row(s). ' + p.fix.length + ' part(s) to change: ' + p.fix.filter(x => x.name).length + ' names, ' +
+    p.fix.filter(x => x.codes !== null).length + ' part number lists, ' + p.fix.filter(x => x.scc !== null).length + ' Safety critical.');
+  p.fix.filter(x => x.name).slice(0, 6).forEach(x => console.log('  ' + x.family + ': ' + x.from + ' -> ' + x.name));
+  if (p.nameUsed.length) console.log('Name not changed, used by another part: ' + p.nameUsed.join('; '));
+  if (p.missing.length) console.log('Not on the Parts tab, skipped: ' + p.missing.join(', '));
+}
+
 function previewArchive() {
   const plan = archivePlan_();
   logArchivePlan_(plan);

@@ -1542,6 +1542,20 @@
     check('a restore list brings back odd codes, the numbers and who added it', rFind('PFMP-LCF-5940X').Name === 'Restore Test Vent Filter' && rFind('PFMP-LCF-5940X').AddedBy === 'Restored' &&
       rFind('P502K0001X').ExactCodes === 'P502K00011, P503K0002X, P503K00021' && rFind('P502K0001X').AddedBy === 'eDoc manuals', [rFind('PFMP-LCF-5940X'), rFind('P502K0001X').ExactCodes]);
     SpreadsheetApp.getActiveSpreadsheet().deleteSheet(restoreTab);
+    // Repair list: sets the given parts exactly; names can swap within the list
+    appendObjects_('Parts', [
+      { Family: 'P504K0001X', Name: 'Fix Test Two', ExactCodes: 'P505K0001X, P505K00010', SafetyCritical: true, Reviewed: true, AddedBy: 'T' },
+      { Family: 'P504K0002X', Name: 'Fix Test One', ExactCodes: 'P504K00020', Reviewed: true, AddedBy: 'T' }]);
+    const fixTab = SpreadsheetApp.getActiveSpreadsheet().insertSheet('parts-fix');
+    fixTab.getRange(1, 1, 3, 4).setValues([['Part Number', 'Name', 'ExactCodes', 'Safety critical'],
+      ['P504K0001X', 'Fix Test One', 'P504K00011', 'FALSE'], ['P504K0002X', 'Fix Test Two', '', '']]);
+    check('repair preview: two parts to change', fixPlan_().fix.length === 2 && !fixPlan_().nameUsed.length, fixPlan_());
+    fixParts();
+    const fx = f => rows('Parts').find(p => p.Family === f) || {};
+    check('repair sets names, numbers and Safety critical exactly', fx('P504K0001X').Name === 'Fix Test One' && fx('P504K0001X').ExactCodes === 'P504K00011' && !isTrue_(fx('P504K0001X').SafetyCritical) &&
+      fx('P504K0002X').Name === 'Fix Test Two' && fx('P504K0002X').ExactCodes === 'P504K00020', [fx('P504K0001X'), fx('P504K0002X')]);
+    check('running repair again changes nothing', fixPlan_().fix.length === 0);
+    SpreadsheetApp.getActiveSpreadsheet().deleteSheet(fixTab);
     ALIASES_ = null;
     check('stock booked under an alternative number counts as its part', stockAll_()['ALIAS-TEST']['P676K9356X'] === 3 && !stockAll_()['ALIAS-TEST']['P677K0760X'], stockAll_()['ALIAS-TEST']);
     check('any alternative number gives the part', ['677K 0760X', '677K07600', 'FB064K03818', 'P676K9356X', '859K0358'].map(familyOf_).join() === 'P676K9356X,P676K9356X,P676K9356X,P676K9356X,P059K8898X');
