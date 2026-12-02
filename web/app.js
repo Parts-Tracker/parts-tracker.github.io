@@ -933,6 +933,14 @@
     // Used needs a job number; parts taken to the van or returned to Ceva can have the breakdown call number
     $('jobCard').hidden = mode !== 'USED' && !HELD_ONLY.includes(mode);
     $('jobLabel').textContent = mode === 'USED' ? 'Job or ticket number' : 'Call or job number (optional)';
+    // Return to Ceva also fills in the Ceva returns form: guess the customer and call from where the parts came from
+    const ceva = mode === 'RETURNED' && state.where === 'van';
+    $('cevaCard').hidden = !ceva;
+    if (ceva) {
+      const from = returnOrigins(state.basket.map(b => b.family));
+      if (!$('cevaCustomer').value.trim()) $('cevaCustomer').value = from.sites.join(', ');
+      if (!$('jobNo').value.trim() && from.jobs.length === 1) $('jobNo').value = from.jobs[0];
+    }
     $('reviewError').hidden = true;
     $('reviewSend').disabled = false;
     show('view-review');
@@ -1038,7 +1046,7 @@
     const batch = {
       batchId: uuid(), van: state.where === 'van' || undefined, site: state.where === 'van' ? null : state.site,
       siteName: state.where === 'van' ? 'your van' : (state.data ? state.data.site.name : ''), type: mode, jobNo,
-      note: $('note').value.trim(), device: deviceLabel(), createdAt: new Date().toISOString(),
+      note: [$('note').value.trim(), mode === 'RETURNED' && $('cevaTrack').value.trim() ? 'ByBox ' + $('cevaTrack').value.trim() : ''].filter(Boolean).join(' · '), device: deviceLabel(), createdAt: new Date().toISOString(),
       by: state.user ? state.user.name : 'Customer',
       items: state.basket.map(b => ({ code: b.exact || b.family, qty: b.qty, name: b.isNew ? b.name : undefined, failed: mode === 'USED' && b.failed ? b.failed : undefined, source: mode === 'USED' ? b.source : undefined })),
       zero, count: state.basket.reduce((s, b) => s + b.qty, 0)
@@ -1048,11 +1056,13 @@
     // (the server takes a few seconds, and the phone may have no signal)
     if (batch.van && mode === 'BOOK_IN') clearOrdered(state.basket.map(b => b.family));
     state.doneSap = mode === 'USED' ? sapText(state.basket) : '';
+    state.doneCeva = mode === 'RETURNED' && batch.van && CFG.returnFormUrl
+      ? returnFormUrl(state.basket, { jobNo, customer: $('cevaCustomer').value.trim(), tracking: $('cevaTrack').value.trim() }) : '';
     state.doneExtras = state.basket.map(b => Object.assign({}, b, { qty: (extraInfo(b.family) || {}).extra || 0, failed: 0 })).filter(b => b.qty > 0);
     state.queue.push(batch);
     saveQueue();
     applyLocally(batch);
-    $('jobNo').value = ''; $('note').value = '';
+    $('jobNo').value = ''; $('note').value = ''; $('cevaCustomer').value = ''; $('cevaTrack').value = '';
     state.basket = [];
     showDone(batch);
     sendBatch(batch).then(result => showSendResult(batch, result));
@@ -1112,6 +1122,7 @@
       : parts + ' recorded at ' + batch.siteName + '.';
     $('doneHome').textContent = batch.van ? 'Back to my van' : 'Back to site';
     $('doneCopy').hidden = batch.type !== 'USED' || !state.doneSap;
+    $('doneCeva').hidden = batch.type !== 'RETURNED' || !state.doneCeva;
     const extras = batch.type === 'COUNT' && state.doneExtras || [], nExtra = extras.reduce((n, b) => n + b.qty, 0);
     $('doneExtras').hidden = !nExtra;
     $('doneExtras').textContent = 'Take the ' + (nExtra === 1 ? 'extra part' : nExtra + ' extra parts') + ' to my van';
@@ -1390,6 +1401,66 @@
     });
     if (lines.length > 4) p.append('Order Additional Parts', 'true');
     return CFG.orderFormUrl + (CFG.orderFormUrl.includes('?') ? '&' : '?') + p.toString();
+  }
+
+  // --- Return to Ceva: the Smartsheet CEVA ByBox parts return form, filled in from the parts returned ---
+  // Field names checked on the live form 2 Dec 2026 (row 5 lists Description before Part No. on screen; the names are the same pattern)
+  const RETURN_PART_FIELDS = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => [n + ' Part No.', n + ' Qty', n + ' Description']);
+
+  /** Where returned parts came from, from the van's FROM_SITE records: each part's site and call, plus the lists of both. */
+  function returnOrigins(families) {
+    const known = Object.assign({}, state.van && state.van.cameFrom);
+    // Parts taken to the van since it last loaded (newest first in recent) aren't in cameFrom yet
+    (state.van && state.van.recent || []).slice().reverse().forEach(r => {
+      if (r.type === 'FROM_SITE' && r.place) known[r.family] = { site: r.place.replace(/^From /, '').replace(/ \(\d+ not on record there\)$/, ''), jobNo: r.jobNo || '' };
+    });
+    const per = {}, sites = [], jobs = [];
+    families.forEach(f => {
+      const k = known[f];
+      if (!k) return;
+      per[f] = k;
+      if (k.site && !sites.includes(k.site)) sites.push(k.site);
+      if (k.jobNo && !jobs.includes(String(k.jobNo))) jobs.push(String(k.jobNo));
+    });
+    return { per, sites, jobs };
+  }
+
+  function returnFormUrl(basket, info) {
+    const lines = [];
+    basket.forEach(b => {
+      const l = lines.find(x => x.family === b.family);
+      if (l) l.qty += b.qty; else lines.push({ family: b.family, qty: b.qty, name: partName(b.family) || b.name || '' });
+    });
+    const from = returnOrigins(lines.map(l => l.family));
+    const p = new URLSearchParams();
+    p.append('SD CALL No.', info.jobNo || from.jobs.join(', ') || 'N/A');
+    p.append('Customer Name', info.customer || 'N/A');
+    if (info.tracking) p.append('ByBox Tracking Number', info.tracking);
+    const me = (state.van && state.van.orderDetails) || {};
+    p.append('Requested By', me.name || (state.user ? state.user.name : ''));
+    const comments = [];
+    // Parts from more than one site: say which came from where
+    if (from.sites.length > 1) lines.forEach(l => { const k = from.per[l.family]; if (k) comments.push(l.family + ' from ' + k.site + (k.jobNo ? ' (call ' + k.jobNo + ')' : '')); });
+    const more = lines.slice(RETURN_PART_FIELDS.length);
+    if (more.length) comments.push('Also returned: ' + more.map(l => l.qty + 'X ' + l.family + ' ' + l.name).join('; '));
+    if (comments.length) p.append('Comments -', comments.join('\n'));
+    lines.slice(0, RETURN_PART_FIELDS.length).forEach((l, i) => {
+      const [part, qty, desc] = RETURN_PART_FIELDS[i];
+      p.append(qty, String(l.qty));
+      p.append(part, l.family);
+      p.append(desc, l.name);
+    });
+    return CFG.returnFormUrl + (CFG.returnFormUrl.includes('?') ? '&' : '?') + p.toString();
+  }
+
+  /** The ByBox tracking number, read from a photo of the barcode sticker. */
+  async function readTracking(file) {
+    toast('Reading the sticker…');
+    try {
+      const r = await PTScanner.decodePhoto(file, { any: true });
+      if (r && r.text) { $('cevaTrack').value = r.text.trim(); feedback('good'); toast('Tracking number read: check it matches the sticker.'); }
+      else { feedback('attention'); toast('No barcode found. Try again closer, or type the number.'); }
+    } catch (e) { toast(e.message); }
   }
 
   /** "Order parts": review what is short (change quantities, remove lines), then open the order form. */
@@ -2367,6 +2438,12 @@
     $('doneHome').addEventListener('click', goHome);
     $('doneCopy').addEventListener('click', () => copyText(state.doneSap));
     $('doneExtras').addEventListener('click', takeExtras);
+    $('doneCeva').addEventListener('click', () => {
+      window.open(state.doneCeva, '_blank');
+      toast('Returns form opened. Check it and press Submit in Smartsheet.');
+    });
+    $('cevaScan').addEventListener('click', () => $('cevaPhoto').click());
+    $('cevaPhoto').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) readTracking(f); });
     $('sheetBackdrop').addEventListener('click', closeSheet);
     $('printQr').addEventListener('click', () => window.print());
     $('adminRefresh').addEventListener('click', loadAdmin);
@@ -2431,7 +2508,7 @@
   }
 
   // Exposed for automated tests
-  window.PTApp = { state, openJobs, sapText, feedback, handleCode, openSearch, searchParts, openReview, sendReview, startMode, syncQueue, loadSite, openAdmin, showAdminTab, showSiteDetail, admin, openVan, vanShortfall, orderLines, orderParts, smartsheetUrl, chooseSite, openFind, route };
+  window.PTApp = { state, openJobs, sapText, feedback, handleCode, openSearch, searchParts, openReview, sendReview, startMode, syncQueue, loadSite, openAdmin, showAdminTab, showSiteDetail, admin, openVan, vanShortfall, orderLines, orderParts, smartsheetUrl, returnFormUrl, returnOrigins, chooseSite, openFind, route };
 
   init();
 })();

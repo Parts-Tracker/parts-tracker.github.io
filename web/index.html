@@ -222,6 +222,18 @@
         <label for="jobNo"><strong id="jobLabel">Job or ticket number</strong></label>
         <input id="jobNo" class="input" inputmode="text" autocomplete="off" placeholder="e.g. 1234567">
       </div>
+      <div class="card" id="cevaCard" hidden>
+        <strong>Ceva returns form</strong>
+        <p class="muted">Filled in for you after you press Send.</p>
+        <label for="cevaCustomer">Customer name</label>
+        <input id="cevaCustomer" class="input" autocomplete="off" placeholder="Where the parts came from">
+        <label for="cevaTrack" class="ceva-gap">ByBox tracking number</label>
+        <div class="ceva-track">
+          <input id="cevaTrack" class="input" inputmode="text" autocomplete="off" autocapitalize="characters" placeholder="Scan the ByBox sticker">
+          <button class="btn" id="cevaScan" type="button">Scan</button>
+        </div>
+        <input id="cevaPhoto" type="file" accept="image/*" capture="environment" hidden>
+      </div>
       <div class="card">
         <label for="note">Note (optional)</label>
         <input id="note" class="input" autocomplete="off" maxlength="200">
@@ -244,6 +256,7 @@
         <div class="warn" id="doneWarn" hidden></div>
         <button class="btn" id="doneCopy" hidden>Copy for SAP</button>
         <button class="btn tone-orange extras-btn" id="doneExtras" hidden>Take the extras to my van</button>
+        <button class="btn tone-orange extras-btn" id="doneCeva" hidden>Fill in the Ceva returns form</button>
         <button class="btn primary" id="doneHome">Back to site</button>
       </div>
     </section>

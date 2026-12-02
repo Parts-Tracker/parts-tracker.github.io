@@ -179,13 +179,15 @@
     return c;
   }
   /** Returns { text, engine } for a valid read, { suspect } for a damaged-looking read, or null. */
-  async function decodePhoto(file) {
+  /** Reads a barcode from a photo. Part codes only, unless opts.any (e.g. a ByBox tracking sticker). */
+  async function decodePhoto(file, opts) {
+    const any = opts && opts.any;
     const img = await loadImage(file);
     let res = null, suspect = null;
     const attempt = async canvas => {
       const r = await decodeCanvas(canvas);
       if (!r) return false;
-      if (C().normalise(r.text).warning) { suspect = suspect || r.text; return false; }
+      if (!any && C().normalise(r.text).warning) { suspect = suspect || r.text; return false; }
       res = r; return true;
     };
     outer: for (const size of [1600, 2400, 1000]) {

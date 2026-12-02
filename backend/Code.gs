@@ -367,11 +367,26 @@ function actionVan(req) {
     orderDetails: { name: user.Name, email: user.Email || '', postcode: user.Postcode || '', byBox: user.ByBox || '' },
     stock: stockLines_(sumStock_(moves), names),
     recent: recentMovements_(moves, names, 10),
+    cameFrom: cameFrom_(moves),
     kit: vanKit_(),
     partsVersion: partsVersion_(parts),
     user: { name: user.Name, role: user.Role }
   };
   if (req.partsVersion !== out.partsVersion) out.parts = partList_(parts);
+  return out;
+}
+
+/**
+ * For the Ceva returns form: the site (and call number) each part in the van last came from,
+ * from the van's latest FROM_SITE row per part. { family: { site, jobNo } }
+ */
+function cameFrom_(moves) {
+  const out = {};
+  moves.forEach(m => {
+    if (m.row.Type !== 'FROM_SITE') return;
+    const site = String(m.row.Note || '').split(' — ')[0].replace(/^From /, '').replace(/ \(\d+ not on record there\)$/, '');
+    out[m.family] = { site, jobNo: String(m.row.JobNo || '') };
+  });
   return out;
 }
 

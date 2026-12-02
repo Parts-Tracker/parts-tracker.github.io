@@ -241,6 +241,9 @@ input[type=range], input[type=checkbox] { accent-color: var(--accent); }
 .extra-summary { margin: 0 0 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid #EA5504; color: var(--warn); font-weight: 700; font-size: 0.92rem; }
 .list li.is-extra { box-shadow: inset 4px 0 0 #EA5504; padding-left: 12px; }
 /* An extra part: see 4.5 under Motion at the end (orange from the camera view's edges, orange guide) */
+.ceva-gap { display: block; margin-top: 12px; }
+.ceva-track { display: flex; gap: 8px; align-items: flex-end; }
+.ceva-track .btn { flex: none; }
 .extras-btn { color: var(--tone-ink); border-color: var(--tone-solid); background: var(--tone-bg); font-weight: 700; }
 button.stat { display: block; width: 100%; min-height: 0; text-align: left; border: 0; cursor: pointer; }
 button.stat .stat-label { color: var(--tone-ink, var(--text)); font-weight: 600; }

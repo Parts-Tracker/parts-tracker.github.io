@@ -62,7 +62,7 @@
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = '../web/app.css'; document.head.appendChild(css);
     Array.from(doc.body.children).filter(n => n.tagName !== 'SCRIPT').forEach(n => document.body.appendChild(document.importNode(n, true)));
-    window.PT_CONFIG = { apiUrl: 'mock' };
+    window.PT_CONFIG = { apiUrl: 'mock', returnFormUrl: 'https://app.smartsheet.com/b/form/b3daf54064f54c6486c154396865c1ea' };
     await loadScript('https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js');
     await loadScript('https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js');
     await loadScript('../web/scanner.js');
@@ -350,6 +350,7 @@
     check('everything taken goes into the van, noted as from the site', fromSite.length === 2 && fromSite.every(m => m.SiteID === 'VAN-E01' && m.Qty === 1 && m.JobNo === 'C5001' && /^From Sample Print Co/.test(m.Note)) &&
       /1 not on record there/.test(fromSite.find(m => m.Family === 'P127K5896X').Note), fromSite);
     check('stock moved: site feed rolls 3 to 2, van 2 to 3 plus the motor', stockOf(site.SiteID, 'P059K6158X') === 2 && stockOf(site.SiteID, 'P127K5896X') === 0 && stockOf('VAN-E01', 'P059K6158X') === 3 && stockOf('VAN-E01', 'P127K5896X') === 1);
+    check('no Ceva returns form button after Take to my van', $('doneCeva').hidden);
     check('parts taken to a van are not in the kit email', !kitUsage_(takeFrom, new Date(Date.now() + 1000)).some(u => u.site.SiteID === site.SiteID));
     $('doneHome').click();
     check('site history shows the part taken to a van', await waitFor(() => /Taken to a van · Test Engineer · job C5001/.test($('recentList').textContent)), $('recentList').textContent);
@@ -363,9 +364,23 @@
     $('scanNext').click(); await waitFor(() => visible('view-review'));
     const retWarn = $('reviewWarn').textContent;
     check('review warns about a part not in the van', /Not in your van stock/.test(retWarn) && /IBT Drive Gear/.test(retWarn) && !/Fusing Web Motor/.test(retWarn), retWarn);
-    $('jobNo').value = 'C5001';
+    check('the van knows which site each part came from', ((A.state.van.cameFrom || {}).P127K5896X || {}).site === 'Sample Print Co' && A.state.van.cameFrom.P127K5896X.jobNo === 'C5001', A.state.van.cameFrom);
+    check('Ceva returns form card shown, customer and call guessed from where the parts came from', !$('cevaCard').hidden && $('cevaCustomer').value === 'Sample Print Co' && $('jobNo').value === 'C5001', [$('cevaCustomer').value, $('jobNo').value]);
+    $('cevaTrack').value = 'BB1234567TEST';
     $('reviewSend').click();
     check('returned to Ceva', await waitFor(() => visible('view-done') && $('doneTitle').textContent === 'Returned to Ceva' && /sent back to Ceva/.test($('doneText').textContent)) && await saved(), $('doneText').textContent);
+    check('done screen offers the Ceva returns form', !$('doneCeva').hidden);
+    const retUrl = new URL(A.state.doneCeva), rp = k => retUrl.searchParams.get(k);
+    check('returns form link: the Smartsheet return form', retUrl.origin + retUrl.pathname === 'https://app.smartsheet.com/b/form/b3daf54064f54c6486c154396865c1ea', A.state.doneCeva);
+    check('returns form: call, customer, tracking number and engineer filled in', rp('SD CALL No.') === 'C5001' && rp('Customer Name') === 'Sample Print Co' && rp('ByBox Tracking Number') === 'BB1234567TEST' && rp('Requested By') === 'Test Engineer', [...retUrl.searchParams]);
+    const retRows = [1, 2].map(n => [rp(n + ' Part No.'), rp(n + ' Qty'), rp(n + ' Description')].join('|')).sort().join(',');
+    check('returns form: one row per part with code, qty and name', retRows === 'P127K5896X|1|Fusing Web Motor,P807E5651X|1|IBT Drive Gear (56T)' && !retUrl.searchParams.has('3 Part No.') && !retUrl.searchParams.has('Comments -'), [...retUrl.searchParams]);
+    check('the ByBox tracking number goes on the movement note', rows('Movements').some(m => m.Type === 'RETURNED' && /ByBox BB1234567TEST/.test(m.Note)));
+    check('review fields cleared after sending', $('cevaTrack').value === '' && $('cevaCustomer').value === '');
+    const fams = ['P059K6158X', 'P127K5896X', 'P807E5651X', 'P053K9189X', 'P004E1900X', 'P059K6158X'];
+    const many = new URL(A.returnFormUrl(Array.from({ length: 11 }, (_, i) => ({ family: i < 5 ? fams[i] : 'P' + String(100 + i) + 'K0000X', qty: 1, name: 'Part ' + i })).concat([{ family: 'P059K6158X', qty: 2 }]), { jobNo: '', customer: '', tracking: '' }));
+    check('returns form: same part scanned twice is one row; unknown call and customer are N/A', many.searchParams.get('1 Qty') === '3' && many.searchParams.get('SD CALL No.') === 'C5001' && many.searchParams.get('Customer Name') === 'N/A' && !many.searchParams.has('ByBox Tracking Number'), [...many.searchParams]);
+    check('returns form: over 9 parts, the rest go in Comments', many.searchParams.has('9 Part No.') && /Also returned: 1X P109K0000X Part 9; 1X P110K0000X Part 10/.test(many.searchParams.get('Comments -')), many.searchParams.get('Comments -'));
     check('done screen says what was not in the van', await waitFor(() => !$('doneWarn').hidden && /nothing was taken off for: IBT Drive Gear/.test($('doneWarn').textContent)), $('doneWarn').textContent);
     const returned = rows('Movements').filter(m => m.Type === 'RETURNED');
     check('the return takes the part off the van, with the call number', returned.length === 1 && returned[0].SiteID === 'VAN-E01' && returned[0].Family === 'P127K5896X' && returned[0].Qty === -1 && returned[0].JobNo === 'C5001' && stockOf('VAN-E01', 'P127K5896X') === 0, returned);
@@ -671,7 +686,7 @@
     Object.defineProperty(vv, 'height', { configurable: true, get: () => innerHeight - kbH });
     Object.defineProperty(vv, 'offsetTop', { configurable: true, get: () => 0 });
     vv.dispatchEvent(new Event('resize'));
-    await Promise.all($('sheet').getAnimations().map(a => a.finished));   // let the sheet finish rising before measuring it
+    await Promise.race([Promise.all($('sheet').getAnimations().map(a => a.finished)), sleep(1500)]);   // let the sheet finish rising before measuring it (never hang on an endless animation)
     const withKb = $('sheet').getBoundingClientRect();
     check('sheet sits 32px above the keyboard and fits the space left', Math.abs(withKb.bottom - (innerHeight - kbH - 32)) < 2 && withKb.top >= 0, [withKb.top, withKb.bottom, innerHeight, kbH]);
     delete vv.height; delete vv.offsetTop; vv.dispatchEvent(new Event('resize'));
