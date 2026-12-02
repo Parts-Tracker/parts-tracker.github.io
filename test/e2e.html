@@ -158,6 +158,7 @@
     const key = k => Array.from($('sheetBody').querySelectorAll('.keypad button')).find(b => b.textContent === k).click();
     ['1', '1', '1', '1', 'OK'].forEach(key);
     check('engineer tiles appear after sign in', await waitFor(() => !tile('USED').hidden && !tile('COUNT').hidden));
+    check('engineers (not admins) get no Admin button', $('siteAdmin').hidden && $('vanAdmin').hidden);
     check('My van switch appears straight after sign in, no reload', !$('whereSwitch').hidden);
     check('signing in at a site fetches its Up Time Kit', await waitFor(() => A.state.data.kit !== undefined), A.state.data);
     check("engineers: Book in | Take to my van, then Used | Stock count, then the customer's We fitted | View stock at the bottom",
@@ -869,6 +870,22 @@
     check('admin PIN sheet closed after sign in', $('sheet').classList.contains('hidden'));
     check('summary counts both sites', $('adminStats').querySelector('.stat-value').textContent === '2');
     check('dashboard shows parts recovered from sites and returned to Ceva', !$('adminRecovered').hidden && /taken back from customer sites/.test($('adminRecovered').textContent) && /returned to Ceva/.test($('adminRecovered').textContent), $('adminRecovered').textContent);
+    // Admins switch between the app and the dashboard with buttons, no ?admin typing
+    $('adminBack').click();
+    check('Back to app goes to the site page', await waitFor(() => visible('view-home') && $('siteName').textContent === 'Sample Print Co') && !location.search.includes('admin'), [A.state.view, location.search]);
+    check('admins get an Admin button on the site page', !$('siteAdmin').hidden && !$('vanAdmin').hidden);
+    $('siteAdmin').click();
+    check('the Admin button opens the dashboard, and a reload would stay there', await waitFor(() => visible('view-admin') && $('adminStats').children.length === 4) && location.search === '?admin', location.search);
+    A.openVan();
+    await waitFor(() => visible('view-van'));
+    $('vanAdmin').click();
+    await waitFor(() => visible('view-admin'));
+    $('adminBack').click();
+    check('opened from My van, Back to app returns to My van', await waitFor(() => visible('view-van')), A.state.view);
+    $('vanAdmin').click();
+    await waitFor(() => visible('view-admin') && $('adminStats').children.length === 4);
+    A.state.adminFrom = null;
+    A.showAdminTab('find');
 
     // New parts to check: tap the figure, correct the name, approve
     check('engineers cannot approve parts', call({ action: 'reviewPart', session: call({ action: 'login', site: site.Token, pin: '1111' }).session, family: 'P999K1234X' }).code === 'forbidden');

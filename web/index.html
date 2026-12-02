@@ -67,6 +67,7 @@
           <button class="small hero-change" id="vanFindPart">Find a part</button>
           <button class="small hero-change" id="vanTransfer">Transfer</button>
           <button class="small hero-change" id="vanJobs">My jobs</button>
+          <button class="small hero-change admin-link" id="vanAdmin" hidden>Admin</button>
         </div>
       </div>
 
@@ -119,6 +120,7 @@
         <div class="hero-buttons">
           <button class="small hero-change" id="changeSite" hidden>Change site</button>
           <button class="small hero-change" id="findPart" hidden>Find a part</button>
+          <button class="small hero-change admin-link" id="siteAdmin" hidden>Admin</button>
         </div>
       </div>
 
@@ -278,7 +280,7 @@
     <section class="view" id="view-admin" hidden>
       <div class="admin-head no-print">
         <h1>Admin dashboard <span class="updating" id="adminUpdating" hidden>Updating…</span></h1>
-        <button class="small" id="adminRefresh">Refresh</button>
+        <span class="admin-head-buttons"><button class="small" id="adminBack">Back to app</button> <button class="small" id="adminRefresh">Refresh</button></span>
       </div>
       <p class="muted no-print" id="adminSummary"></p>
       <div class="stat-grid no-print" id="adminStats"></div>

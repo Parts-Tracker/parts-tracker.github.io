@@ -228,7 +228,8 @@ input[type=range], input[type=checkbox] { accent-color: var(--accent); }
 #view-scan[class*="tone-"] .guide { border-color: var(--tone-solid); }
 
 /* ---- Admin dashboard ---- */
-.admin-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.admin-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.admin-head-buttons { display: flex; gap: 8px; }
 .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0 14px; }
 .stat { background: var(--surface); border-radius: var(--radius); padding: 12px 14px; box-shadow: inset 0 0 0 2px var(--tone-solid, var(--border)), var(--shadow); }
 .stat-value { font-size: 1.6rem; font-weight: 700; line-height: 1.1; color: var(--tone-ink, var(--text)); }

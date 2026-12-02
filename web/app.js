@@ -83,6 +83,7 @@
     return sameDay ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { day: 'numeric', month: 'short' });
   }
   const isEngineer = () => !!state.user && /^(engineer|admin)$/i.test(state.user.role);
+  const isAdmin = () => !!state.user && /admin/i.test(state.user.role);
   const partName = family => (state.parts.get(family) || {}).name || '';
   /** The kit part a part counts as (the Parts tab's Counts as), or the part itself. */
   const asKit = family => (state.parts.get(family) || {}).countsAs || family;
@@ -311,6 +312,8 @@
     chip.hidden = false;
     chip.textContent = state.user ? state.user.name.split(' ')[0] + ' · Sign out' : 'Engineer sign in';
     chip.setAttribute('aria-label', state.user ? 'Signed in as ' + state.user.name + '. Sign out' : 'Engineer sign in');
+    // Admins get an Admin button on the site page and My van, so they never have to type ?admin
+    document.querySelectorAll('.admin-link').forEach(b => { b.hidden = !isAdmin(); });
   }
 
   function renderHome() {
@@ -1768,6 +1771,15 @@
     loadAdmin();
   }
 
+  /** Back from the dashboard to the site or van it was opened from (or, opened from ?admin, where the app would open). */
+  function leaveAdmin() {
+    history.replaceState(null, '', location.pathname);
+    const from = state.adminFrom; state.adminFrom = null;
+    if (from === 'view-van' && isEngineer()) { state.where = 'van'; renderVan(); show('view-van'); }
+    else if (state.data) { state.where = 'site'; renderHome(); show('view-home'); }
+    else { state.view = null; route(new URLSearchParams()); }
+  }
+
   async function loadAdmin() {
     $('adminSummary').textContent = admin.data ? '' : 'Loading…';
     $('adminUpdating').hidden = !admin.data;   // a saved copy is showing: say it is being brought up to date
@@ -2410,6 +2422,12 @@
     $('vanJobs').addEventListener('click', openJobs);
     $('recountGo').addEventListener('click', () => startMode('COUNT'));
     $('changeSite').addEventListener('click', chooseSite);
+    [$('siteAdmin'), $('vanAdmin')].forEach(b => b.addEventListener('click', () => {
+      state.adminFrom = state.view;
+      history.replaceState(null, '', location.pathname + '?admin');   // a reload stays on the dashboard
+      openAdmin();
+    }));
+    $('adminBack').addEventListener('click', leaveAdmin);
     $('siteBarChange').addEventListener('click', () => $('changeSite').click());
     $('vanStockBtn').addEventListener('click', () => { $('stockFilter').value = ''; renderStock(); show('view-stock'); });
     $('orderParts').addEventListener('click', orderParts);
