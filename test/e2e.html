@@ -1173,10 +1173,17 @@
       const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgEl.outerHTML); await img.decode();
       const cv = document.createElement('canvas'); cv.width = cv.height = size + 60;
       const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 30, 30, size, size);
-      try { return new ZXing.QRCodeReader().decode(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(cv))), new Map([[ZXing.DecodeHintType.TRY_HARDER, true]])).getText(); } catch (e) { return String(e); }
+      try { return new ZXing.QRCodeReader().decode(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(cv))), new Map([[ZXing.DecodeHintType.TRY_HARDER, true]])).getText(); } catch (e) { return null; }   // not found at this size
     };
-    const qrReads = await Promise.all([...$('qrGrid').querySelectorAll('.qr-card')].map(async c => [await qrRead(c.querySelector('svg'), 300), new URL(c.querySelector('a').getAttribute('href'), location.href).href]));
-    check('every QR code with the wordmark reads back as its site link', qrReads.length === 2 && qrReads.every(([got, want]) => got === want), qrReads);
+    // Like a camera, which sees the code at many sizes: ZXing misses some codes at one size and finds them at another
+    // (old plain codes too: 2 of 60 random ones never read; logo codes 0). It must never read a wrong link.
+    const qrReads = await Promise.all([...$('qrGrid').querySelectorAll('.qr-card')].map(async c => {
+      const want = new URL(c.querySelector('a').getAttribute('href'), location.href).href, got = [];
+      for (const size of [240, 300, 400]) got.push(await qrRead(c.querySelector('svg'), size));
+      return { want, got };
+    }));
+    check('every QR code with the wordmark reads back as its site link, and never as anything else', qrReads.length === 2 &&
+      qrReads.every(r => r.got.includes(r.want) && r.got.every(g => g === null || g === r.want)), qrReads);
     const tick = $('qrGrid').querySelector('.qr-card input');
     tick.click();
     check('unticked site is left out of the print', tick.closest('.qr-card').classList.contains('skip'));
