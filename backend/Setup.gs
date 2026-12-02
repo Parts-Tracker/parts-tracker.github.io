@@ -162,6 +162,67 @@ function logKitPlan_(plan, preview) {
 // ---- Archive old movements: keeps the Movements tab small without changing any stock
 
 /** Shows what archiveMovements would do, without changing anything. */
+// ---- Parts from the eDoc service manuals (or any list of parts) ----
+// Upload the list as a new tab (File > Import > Upload > Insert new sheet) with the headings Part Number, Name and,
+// if wanted, ExactCodes and Counts as. Run previewImportParts to see what would happen, then importParts.
+
+const IMPORT_TABS = ['Import', 'edoc-parts-import'];
+const IMPORT_BY = 'eDoc manuals';
+
+function previewImportParts() {
+  const plan = importPartsPlan_();
+  logImportPlan_(plan);
+  console.log('Nothing has been changed. Run importParts to add them.');
+}
+
+/**
+ * Adds the parts on the import tab to the Parts tab, already reviewed. Parts already on the Parts tab are left exactly
+ * as they are (your names are kept), and a part whose name is already used is skipped, so names stay unique.
+ * Running it again adds nothing. Delete the import tab afterwards.
+ */
+function importParts() {
+  withLock_(() => {
+    const plan = importPartsPlan_();
+    const now = new Date();
+    appendObjects_('Parts', plan.add.map(p => ({ Family: p.family, Name: p.name, ExactCodes: p.exact, CountsAs: p.countsAs, Reviewed: true, AddedBy: IMPORT_BY, AddedAt: now })));
+    logImportPlan_(plan);
+    console.log(plan.add.length + ' part(s) added to the Parts tab. You can delete the import tab now.');
+  });
+}
+
+function importPartsPlan_() {
+  const tab = IMPORT_TABS.map(n => spreadsheet_().getSheetByName(n)).filter(Boolean)[0];
+  if (!tab) throw new Error('No import tab found. Upload the parts list as a new tab called "Import" (File > Import > Upload > Insert new sheet), then run this again.');
+  const rows = readTable_(tab.getName());
+  const parts = readTable_('Parts');
+  const have = {}, names = {};
+  parts.forEach(p => { have[normaliseCode(p.Family).family] = true; names[String(p.Name).trim().toLowerCase()] = true; });
+  const plan = { tab: tab.getName(), rows: rows.length, add: [], already: 0, badCode: [], noName: [], nameUsed: [], repeated: 0 };
+  const seen = {};
+  rows.forEach(r => {
+    const n = normaliseCode(r.Family), name = String(r.Name || '').trim();
+    if (!n.family || n.warning) { plan.badCode.push(String(r.Family)); return; }
+    if (have[n.family]) { plan.already++; return; }
+    if (seen[n.family]) { plan.repeated++; return; }
+    if (!name) { plan.noName.push(n.family); return; }
+    if (names[name.toLowerCase()]) { plan.nameUsed.push(n.family + ' ' + name); return; }
+    seen[n.family] = true; names[name.toLowerCase()] = true;
+    const exact = String(r.ExactCodes || '').split(/[\s,]+/).filter(Boolean).map(c => normaliseCode(c).exact).filter(c => normaliseCode(c).family === n.family);
+    const to = normaliseCode(r.CountsAs).family;
+    plan.add.push({ family: n.family, name: name.slice(0, 120), exact: exact.join(', '), countsAs: to && to !== n.family ? to : '' });
+  });
+  return plan;
+}
+
+function logImportPlan_(p) {
+  console.log('Import tab "' + p.tab + '": ' + p.rows + ' row(s).');
+  console.log(p.add.length + ' new part(s) to add' + (p.add.length ? ', e.g. ' + p.add.slice(0, 3).map(a => a.family + ' ' + a.name).join('; ') : '') + '.');
+  console.log(p.already + ' already on the Parts tab (left as they are).' + (p.repeated ? ' ' + p.repeated + ' listed twice (added once).' : ''));
+  if (p.nameUsed.length) console.log('Skipped, name already used by another part (' + p.nameUsed.length + '): ' + p.nameUsed.slice(0, 20).join('; '));
+  if (p.badCode.length) console.log('Skipped, not a part number (' + p.badCode.length + '): ' + p.badCode.slice(0, 20).join(', '));
+  if (p.noName.length) console.log('Skipped, no name (' + p.noName.length + '): ' + p.noName.slice(0, 20).join(', '));
+}
+
 function previewArchive() {
   const plan = archivePlan_();
   logArchivePlan_(plan);
